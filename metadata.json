@@ -1,0 +1,5 @@
+{
+  "name": "GeminiCast Narrator",
+  "description": "Transform your text scripts into professional podcast narrations using Gemini 2.5 TTS. Select voices, generate audio, and download your episodes.",
+  "requestFramePermissions": []
+}

@@ -1,0 +1,76 @@
+
+import { GoogleGenAI, Modality } from "@google/genai";
+import { VoiceName } from '../types';
+
+const MAX_RETRIES = 3;
+
+export class GeminiService {
+  private client: GoogleGenAI;
+
+  constructor() {
+    // API key should be in process.env.API_KEY
+    if (!process.env.API_KEY) {
+      console.warn("API Key is missing. The app will fail to generate content.");
+    }
+    this.client = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  }
+
+  async generateSpeech(text: string, voice: VoiceName): Promise<string> {
+    if (!text.trim()) {
+      throw new Error("Script cannot be empty");
+    }
+
+    let lastError: any;
+
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const response = await this.client.models.generateContent({
+          model: "gemini-2.5-flash-preview-tts",
+          contents: [{ parts: [{ text: text }] }],
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: voice },
+              },
+            },
+          },
+        });
+
+        const audioData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+        if (!audioData) {
+          throw new Error("No audio data returned from Gemini API");
+        }
+
+        return audioData;
+
+      } catch (error: any) {
+        console.warn(`Gemini TTS Attempt ${attempt}/${MAX_RETRIES} failed:`, error);
+        lastError = error;
+        
+        // Retry on 500/503/RPC errors or "Internal error"
+        const isRetryable = 
+            error.status === 500 || 
+            error.status === 503 || 
+            error.message?.includes('Internal error') ||
+            error.message?.includes('xhr error') ||
+            error.message?.includes('upstream');
+
+        if (attempt < MAX_RETRIES && isRetryable) {
+          // Exponential backoff: 1000, 2000, 4000...
+          const delay = Math.pow(2, attempt - 1) * 1000;
+          console.log(`Retrying in ${delay}ms...`);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        } else {
+            // If it's not retryable (e.g. 400 Bad Request), throw immediately
+            if (!isRetryable) throw error;
+        }
+      }
+    }
+
+    throw lastError || new Error("Failed to generate speech after multiple attempts");
+  }
+}
+
+export const geminiService = new GeminiService();
