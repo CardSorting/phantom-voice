@@ -327,7 +327,7 @@ export default function App() {
       <div ref={topRef} />
       
       {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-50">
+      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-50 flex-none">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-3 cursor-pointer" onClick={() => {if(!appState.isGenerating) setStep(1)}}>
             <div className="w-8 h-8 sm:w-10 sm:h-10 bg-indigo-600 rounded-lg flex items-center justify-center shadow-lg shadow-indigo-500/20">
@@ -351,19 +351,19 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-3xl mx-auto w-full p-4 sm:p-6 pb-24">
+      <main className={`flex-1 flex flex-col w-full mx-auto p-4 sm:p-6 pb-24 ${step === 1 ? 'max-w-5xl' : 'max-w-3xl'}`}>
         
         {/* Wizard Stepper */}
-        <div className="mt-4 mb-8">
+        <div className="mt-4 mb-6 flex-none">
             <WizardStepper currentStep={step} steps={['Script', 'Cast', 'Produce']} />
         </div>
 
         {/* Step 1: Script */}
         {step === 1 && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
+            <div className="flex-1 flex flex-col min-h-0 animate-in fade-in slide-in-from-bottom-4 duration-500 gap-4">
                 
                 {/* Mode Toggles */}
-                <div className="flex rounded-xl bg-slate-800 p-1 border border-slate-700 w-full sm:w-fit">
+                <div className="flex-none flex rounded-xl bg-slate-800 p-1 border border-slate-700 w-full sm:w-fit mx-auto sm:mx-0">
                     <button
                         onClick={() => setAppState(prev => ({ ...prev, mode: 'solo' }))}
                         className={`flex items-center justify-center flex-1 sm:flex-initial px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${appState.mode === 'solo' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-700/50'}`}
@@ -380,44 +380,46 @@ export default function App() {
                     </button>
                 </div>
 
-                {appState.mode === 'solo' ? (
-                     <div className="flex flex-col h-[60vh] sm:h-[500px]">
+                <div className="flex-1 min-h-[400px] flex flex-col">
+                  {appState.mode === 'solo' ? (
                         <ScriptEditor
                             value={appState.script}
                             onChange={(text) => setAppState(prev => ({ ...prev, script: text }))}
                             disabled={appState.isGenerating}
                         />
-                    </div>
-                ) : (
-                    <DuoScriptEditor
-                        turns={appState.duoScript}
-                        onChange={(turns) => setAppState(prev => ({ ...prev, duoScript: turns }))}
-                        disabled={appState.isGenerating}
-                    />
-                )}
+                  ) : (
+                      <DuoScriptEditor
+                          turns={appState.duoScript}
+                          onChange={(turns) => setAppState(prev => ({ ...prev, duoScript: turns }))}
+                          disabled={appState.isGenerating}
+                      />
+                  )}
+                </div>
             </div>
         )}
 
         {/* Step 2: Voice Selector */}
         {step === 2 && (
-            <VoiceSelector
-                mode={appState.mode}
-                selectedVoice={selectedVoice}
-                voiceAssignments={appState.voiceAssignments}
-                onSelectVoice={setSelectedVoice}
-                onAssignVoice={(speaker, voice) => 
-                    setAppState(prev => ({
-                        ...prev, 
-                        voiceAssignments: { ...prev.voiceAssignments, [speaker === 'A' ? 'speakerA' : 'speakerB']: voice }
-                    }))
-                }
-                disabled={appState.isGenerating}
-            />
+            <div className="flex-1">
+              <VoiceSelector
+                  mode={appState.mode}
+                  selectedVoice={selectedVoice}
+                  voiceAssignments={appState.voiceAssignments}
+                  onSelectVoice={setSelectedVoice}
+                  onAssignVoice={(speaker, voice) => 
+                      setAppState(prev => ({
+                          ...prev, 
+                          voiceAssignments: { ...prev.voiceAssignments, [speaker === 'A' ? 'speakerA' : 'speakerB']: voice }
+                      }))
+                  }
+                  disabled={appState.isGenerating}
+              />
+            </div>
         )}
 
         {/* Step 3: Production */}
         {step === 3 && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
+            <div className="flex-1 animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
                 
                 {/* Result Player */}
                 {appState.combinedAudioUrl && (
@@ -466,7 +468,7 @@ export default function App() {
 
       {/* Bottom Navigation Bar */}
       <div className="fixed bottom-0 left-0 right-0 bg-slate-900 border-t border-slate-800 p-4 z-40">
-        <div className="max-w-3xl mx-auto flex items-center justify-between">
+        <div className="max-w-5xl mx-auto flex items-center justify-between">
             {step > 1 && !appState.isGenerating ? (
                 <button 
                     onClick={prevStep}

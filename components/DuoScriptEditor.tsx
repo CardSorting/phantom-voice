@@ -63,9 +63,9 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, disa
   };
 
   return (
-    <div className="flex flex-col h-[600px] bg-slate-900 rounded-xl border border-slate-700 shadow-xl overflow-hidden flex-1">
+    <div className="flex flex-col h-full bg-slate-900 rounded-xl border border-slate-700 shadow-xl overflow-hidden">
       {/* Header */}
-      <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex items-center justify-between z-10">
+      <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex items-center justify-between z-10 flex-none">
         <div className="flex items-center space-x-3">
             <div className="p-2 bg-indigo-500/10 rounded-lg">
                 <MessageSquare className="w-5 h-5 text-indigo-400" />
@@ -177,7 +177,7 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, disa
       </div>
 
       {/* Footer Controls */}
-      <div className="p-4 bg-slate-900 border-t border-slate-800 flex space-x-3 shadow-[0_-10px_40px_rgba(0,0,0,0.2)]">
+      <div className="p-4 bg-slate-900 border-t border-slate-800 flex space-x-3 shadow-[0_-10px_40px_rgba(0,0,0,0.2)] flex-none">
         <button
           onClick={() => addTurn('A')}
           disabled={disabled}
