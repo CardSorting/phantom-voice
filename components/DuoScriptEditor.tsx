@@ -1,0 +1,206 @@
+
+import React, { useRef, useEffect, useState } from 'react';
+import { Trash2, Plus, MessageSquare, User, UserCheck, MoreVertical, X } from 'lucide-react';
+import { DialogueTurn } from '../types';
+
+interface DuoScriptEditorProps {
+  turns: DialogueTurn[];
+  onChange: (turns: DialogueTurn[]) => void;
+  disabled?: boolean;
+}
+
+const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, disabled }) => {
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const textareaRefs = useRef<{ [key: string]: HTMLTextAreaElement | null }>({});
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+
+  // Auto-resize textareas
+  useEffect(() => {
+    turns.forEach(turn => {
+      const el = textareaRefs.current[turn.id];
+      if (el) {
+        el.style.height = 'auto';
+        el.style.height = el.scrollHeight + 'px';
+      }
+    });
+  }, [turns]);
+
+  // Focus new turn if needed
+  useEffect(() => {
+    if (focusedId && textareaRefs.current[focusedId]) {
+      textareaRefs.current[focusedId]?.focus();
+      setFocusedId(null);
+    }
+  }, [focusedId]);
+
+  const addTurn = (speaker: 'A' | 'B', index?: number) => {
+    const newTurn: DialogueTurn = {
+      id: crypto.randomUUID(),
+      speaker,
+      text: ''
+    };
+    
+    if (index !== undefined) {
+      const newTurns = [...turns];
+      newTurns.splice(index, 0, newTurn);
+      onChange(newTurns);
+    } else {
+      onChange([...turns, newTurn]);
+      // Scroll to bottom only if adding to end
+      setTimeout(() => {
+          bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 100);
+    }
+    setFocusedId(newTurn.id);
+  };
+
+  const removeTurn = (id: string) => {
+    onChange(turns.filter(t => t.id !== id));
+  };
+
+  const updateTurnText = (id: string, text: string) => {
+    onChange(turns.map(t => t.id === id ? { ...t, text } : t));
+  };
+
+  return (
+    <div className="flex flex-col h-[600px] bg-slate-900 rounded-xl border border-slate-700 shadow-xl overflow-hidden flex-1">
+      {/* Header */}
+      <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex items-center justify-between z-10">
+        <div className="flex items-center space-x-3">
+            <div className="p-2 bg-indigo-500/10 rounded-lg">
+                <MessageSquare className="w-5 h-5 text-indigo-400" />
+            </div>
+            <div>
+                <h2 className="text-sm font-bold text-slate-100 tracking-wide">Script Dialogue</h2>
+                <p className="text-xs text-slate-500">Write the conversation between your two characters.</p>
+            </div>
+        </div>
+        <div className="text-xs font-mono px-3 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+          {turns.length} turns
+        </div>
+      </div>
+
+      {/* Turns List */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-slate-950/50 scroll-smooth">
+        {turns.length === 0 && (
+          <div className="h-full flex flex-col items-center justify-center text-slate-500 space-y-6">
+            <div className="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center mb-2">
+                <MessageSquare className="w-8 h-8 text-slate-600" />
+            </div>
+            <p className="text-sm">Start the conversation by adding a line.</p>
+            <div className="flex space-x-4">
+                <button onClick={() => addTurn('A')} className="flex items-center px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-full transition-all shadow-lg shadow-indigo-500/20 font-medium">
+                    <User className="w-4 h-4 mr-2" />
+                    Host Starts
+                </button>
+                <button onClick={() => addTurn('B')} className="flex items-center px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-full transition-all shadow-lg shadow-emerald-500/20 font-medium">
+                    <UserCheck className="w-4 h-4 mr-2" />
+                    Guest Starts
+                </button>
+            </div>
+          </div>
+        )}
+
+        {turns.map((turn, index) => (
+          <React.Fragment key={turn.id}>
+             {/* Insert Button (Top of item, for inserting in middle) */}
+             {index > 0 && (
+                 <div className="h-4 w-full group relative flex items-center justify-center opacity-0 hover:opacity-100 transition-all duration-200 z-10 -my-2">
+                     <div className="absolute inset-0 flex items-center justify-center space-x-2 transform scale-90 group-hover:scale-100 transition-transform">
+                         <div className="bg-slate-800 rounded-full shadow-lg border border-slate-600 flex overflow-hidden">
+                             <button onClick={() => addTurn('A', index)} className="px-3 py-1 hover:bg-indigo-500/20 text-indigo-400 text-xs font-medium border-r border-slate-700 flex items-center">
+                                + Host
+                             </button>
+                             <button onClick={() => addTurn('B', index)} className="px-3 py-1 hover:bg-emerald-500/20 text-emerald-400 text-xs font-medium flex items-center">
+                                + Guest
+                             </button>
+                         </div>
+                     </div>
+                     <div className="h-px bg-indigo-500/30 w-full absolute top-1/2 left-0 -z-10 group-hover:block hidden"></div>
+                 </div>
+             )}
+
+            <div className={`flex ${turn.speaker === 'A' ? 'justify-start' : 'justify-end'} group/turn py-1`}>
+              <div className={`
+                max-w-[85%] w-full sm:w-[500px] relative transition-all
+                ${turn.speaker === 'A' ? 'pl-0' : 'pr-0'}
+              `}>
+                
+                <div className={`
+                    relative rounded-2xl p-4 border shadow-sm transition-all
+                    ${turn.speaker === 'A' 
+                        ? 'bg-slate-800/80 border-slate-700 rounded-tl-sm hover:border-indigo-500/30' 
+                        : 'bg-indigo-950/30 border-indigo-500/20 rounded-tr-sm hover:border-emerald-500/30'}
+                `}>
+                    {/* Speaker Label */}
+                    <div className={`absolute -top-3 ${turn.speaker === 'A' ? '-left-2' : '-right-2'} flex`}>
+                         <div className={`
+                            flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shadow-sm border
+                            ${turn.speaker === 'A' 
+                                ? 'bg-indigo-600 text-white border-indigo-500' 
+                                : 'bg-emerald-600 text-white border-emerald-500 flex-row-reverse space-x-reverse'}
+                        `}>
+                            <span className="w-3 h-3 rounded-full bg-white/20 flex items-center justify-center">
+                                {turn.speaker === 'A' ? <User className="w-2 h-2" /> : <UserCheck className="w-2 h-2" />}
+                            </span>
+                            <span>{turn.speaker === 'A' ? 'Host' : 'Guest'}</span>
+                        </div>
+                    </div>
+
+                    <textarea
+                        ref={el => { textareaRefs.current[turn.id] = el }}
+                        className="w-full bg-transparent text-slate-200 placeholder-slate-500 focus:outline-none resize-none overflow-hidden min-h-[24px] leading-relaxed"
+                        placeholder={turn.speaker === 'A' ? "What does the host say?" : "What does the guest reply?"}
+                        value={turn.text}
+                        onChange={(e) => updateTurnText(turn.id, e.target.value)}
+                        disabled={disabled}
+                        rows={1}
+                        style={{ height: 'auto' }}
+                    />
+                    
+                    {!disabled && (
+                        <div className="absolute top-2 right-2 opacity-0 group-hover/turn:opacity-100 transition-opacity">
+                             <button
+                                onClick={() => removeTurn(turn.id)}
+                                className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    )}
+                </div>
+              </div>
+            </div>
+          </React.Fragment>
+        ))}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Footer Controls */}
+      <div className="p-4 bg-slate-900 border-t border-slate-800 flex space-x-3 shadow-[0_-10px_40px_rgba(0,0,0,0.2)]">
+        <button
+          onClick={() => addTurn('A')}
+          disabled={disabled}
+          className="flex-1 py-3 rounded-xl border border-slate-700 bg-slate-800/50 text-indigo-400 hover:bg-indigo-500/10 hover:border-indigo-500/50 hover:text-indigo-300 transition-all flex items-center justify-center space-x-2 group"
+        >
+          <div className="w-6 h-6 rounded-full bg-indigo-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+             <Plus className="w-3.5 h-3.5" />
+          </div>
+          <span className="font-medium">Add Host Line</span>
+        </button>
+        <button
+          onClick={() => addTurn('B')}
+          disabled={disabled}
+          className="flex-1 py-3 rounded-xl border border-slate-700 bg-slate-800/50 text-emerald-400 hover:bg-emerald-500/10 hover:border-emerald-500/50 hover:text-emerald-300 transition-all flex items-center justify-center space-x-2 group"
+        >
+           <div className="w-6 h-6 rounded-full bg-emerald-500/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+             <Plus className="w-3.5 h-3.5" />
+          </div>
+           <span className="font-medium">Add Guest Line</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export default DuoScriptEditor;

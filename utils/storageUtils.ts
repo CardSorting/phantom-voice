@@ -1,7 +1,8 @@
-import { VoiceName, PodcastSegment } from '../types';
+
+import { VoiceName, PodcastSegment, PodcastMode, DialogueTurn } from '../types';
 
 const DB_NAME = 'GeminiCastDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // Incremented version for schema changes if needed (though object store structure is flexible)
 const STORE_META = 'meta';
 const STORE_AUDIO = 'audio';
 
@@ -30,8 +31,11 @@ function getDB(): Promise<IDBDatabase> {
 }
 
 export interface ProjectMeta {
+  mode: PodcastMode;
   script: string;
-  voice: VoiceName;
+  duoScript: DialogueTurn[];
+  voice: VoiceName; // Kept for legacy compatibility / Solo mode
+  voiceAssignments: { speakerA: VoiceName, speakerB: VoiceName };
   step: number;
   segments: PodcastSegment[];
 }

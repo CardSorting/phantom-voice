@@ -1,3 +1,4 @@
+
 export enum VoiceName {
   Puck = 'Puck',
   Charon = 'Charon',
@@ -6,15 +7,29 @@ export enum VoiceName {
   Zephyr = 'Zephyr',
 }
 
+export type PodcastMode = 'solo' | 'duo';
+
+export interface DialogueTurn {
+  id: string;
+  speaker: 'A' | 'B';
+  text: string;
+}
+
 export interface PodcastSegment {
   id: number;
   text: string;
   status: 'pending' | 'generating' | 'completed' | 'error';
-  // Removed audioData to prevent memory bloat in React State
+  voiceId?: VoiceName; // Specific voice for this segment (used in Duo mode)
 }
 
 export interface PodcastState {
-  script: string;
+  mode: PodcastMode;
+  script: string; // For Solo mode
+  duoScript: DialogueTurn[]; // For Duo mode
+  voiceAssignments: {
+    speakerA: VoiceName;
+    speakerB: VoiceName;
+  };
   isGenerating: boolean;
   segments: PodcastSegment[];
   combinedAudioUrl: string | null;

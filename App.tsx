@@ -1,11 +1,13 @@
+
 import React, { useState, useEffect, useRef } from 'react';
-import { Radio, Sparkles, AlertCircle, StopCircle, ArrowRight, ArrowLeft, RefreshCw, Play, Loader2 } from 'lucide-react';
+import { Radio, Sparkles, AlertCircle, StopCircle, ArrowRight, ArrowLeft, RefreshCw, Play, Loader2, Mic2, Users } from 'lucide-react';
 import ScriptEditor from './components/ScriptEditor';
+import DuoScriptEditor from './components/DuoScriptEditor';
 import VoiceSelector from './components/VoiceSelector';
 import AudioPlayer from './components/AudioPlayer';
 import SegmentList from './components/SegmentList';
 import WizardStepper from './components/WizardStepper';
-import { VoiceName, PodcastState, PodcastSegment } from './types';
+import { VoiceName, PodcastState, PodcastSegment, PodcastMode, DialogueTurn } from './types';
 import { geminiService } from './services/geminiService';
 import { decodeAudioData, audioBufferToWav, mergeBuffers, createBufferFromFloat32 } from './utils/audioUtils';
 import { chunkText } from './utils/textUtils';
@@ -15,8 +17,15 @@ export default function App() {
   const [step, setStep] = useState(1);
   const [selectedVoice, setSelectedVoice] = useState<VoiceName>(VoiceName.Charon);
   const [isRestoring, setIsRestoring] = useState(true);
+  
   const [appState, setAppState] = useState<PodcastState>({
+    mode: 'solo',
     script: '',
+    duoScript: [],
+    voiceAssignments: {
+      speakerA: VoiceName.Puck, // Default Host
+      speakerB: VoiceName.Kore, // Default Guest
+    },
     isGenerating: false,
     segments: [],
     combinedAudioUrl: null,
@@ -30,7 +39,6 @@ export default function App() {
 
   // Persistence for audio processing
   const audioContextRef = useRef<AudioContext | null>(null);
-  // Store chunks in a list instead of a single growing buffer to avoid O(N^2) memory copying
   const audioChunksRef = useRef<AudioBuffer[]>([]);
 
   const getAudioContext = () => {
@@ -52,20 +60,21 @@ export default function App() {
         if (meta) {
           setAppState(prev => ({ 
             ...prev, 
-            script: meta.script, 
+            mode: meta.mode || 'solo',
+            script: meta.script || '', 
+            duoScript: meta.duoScript || [],
+            voiceAssignments: meta.voiceAssignments || prev.voiceAssignments,
             segments: meta.segments,
             isGenerating: meta.segments.some(s => s.status === 'pending' || s.status === 'generating')
           }));
-          setSelectedVoice(meta.voice);
-          setStep(meta.step);
+          
+          if (meta.voice) setSelectedVoice(meta.voice);
+          if (meta.step) setStep(meta.step);
 
-          // If there are segments, try to restore their audio chunks
+          // Restore audio chunks
           if (meta.segments.length > 0) {
              const ctx = getAudioContext();
-             // We need to rebuild audioChunksRef in the correct order based on segment ID
              const chunks: AudioBuffer[] = [];
-             
-             // Sort to ensure order (though array should be ordered)
              const sortedSegments = [...meta.segments].sort((a,b) => a.id - b.id);
              let allAudioFound = true;
 
@@ -76,10 +85,6 @@ export default function App() {
                    const buffer = createBufferFromFloat32(pcmData, ctx);
                    chunks.push(buffer);
                  } else {
-                   // Missing audio data for a completed segment?
-                   // This shouldn't happen, but if it does, we can't easily recover without regenerating.
-                   // For now, we just skip it or mark it error?
-                   // Let's assume best effort.
                    allAudioFound = false;
                  }
                } else {
@@ -87,12 +92,9 @@ export default function App() {
                }
              }
              
-             // Populate ref
              audioChunksRef.current = chunks;
 
-             // If everything was completed, re-finalize to show the player
              if (allAudioFound && meta.segments.every(s => s.status === 'completed')) {
-                 // Trigger finalize logic, but we need to do it after state is set
                  setTimeout(() => finalizeAudio(), 100);
              }
           }
@@ -111,7 +113,7 @@ export default function App() {
     };
   }, []);
 
-  // 2. Auto-save meta when key state changes (debounced for script)
+  // 2. Auto-save meta
   useEffect(() => {
     if (isRestoring) return;
 
@@ -119,14 +121,17 @@ export default function App() {
 
     saveTimeoutRef.current = setTimeout(() => {
         storageUtils.saveProjectMeta({
+            mode: appState.mode,
             script: appState.script,
+            duoScript: appState.duoScript,
             voice: selectedVoice,
+            voiceAssignments: appState.voiceAssignments,
             step: step,
             segments: appState.segments
         });
     }, 1000);
 
-  }, [appState.script, appState.segments, selectedVoice, step, isRestoring]);
+  }, [appState, selectedVoice, step, isRestoring]);
 
 
   // Effect to process the segment queue
@@ -148,27 +153,24 @@ export default function App() {
       processingRef.current = true;
       const segment = appState.segments[nextSegmentIndex];
 
-      // Mark as generating
       setAppState(prev => ({
         ...prev,
         segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'generating' } : s)
       }));
 
       try {
-        // 1. Generate audio with selected voice
-        const base64Audio = await geminiService.generateSpeech(segment.text, selectedVoice);
+        // Determine voice: Use segment-specific voiceId (Duo) or global selectedVoice (Solo)
+        const targetVoice = segment.voiceId || selectedVoice;
+
+        const base64Audio = await geminiService.generateSpeech(segment.text, targetVoice);
         
-        // 2. Decode to AudioBuffer using shared Context
         const ctx = getAudioContext();
         const newSegmentBuffer = await decodeAudioData(base64Audio, ctx);
         
-        // 3. Store in chunks list (O(1) operation, very cheap)
         audioChunksRef.current.push(newSegmentBuffer);
         
-        // 4. Save to IndexedDB immediately
         await storageUtils.saveAudioChunk(segment.id, newSegmentBuffer.getChannelData(0));
 
-        // 5. Mark as completed
         setAppState(prev => ({
           ...prev,
           segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'completed' } : s)
@@ -181,7 +183,6 @@ export default function App() {
           segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'error' } : s),
           error: `Failed to generate Part ${segment.id}. Stopping.`
         }));
-        // Stop processing on error
         setAppState(prev => ({ ...prev, isGenerating: false }));
       } finally {
         processingRef.current = false;
@@ -196,7 +197,6 @@ export default function App() {
 
   const finalizeAudio = async () => {
     try {
-        // Merge all chunks at once (O(N) operation)
         const ctx = getAudioContext();
         if (audioChunksRef.current.length > 0) {
             const masterBuffer = mergeBuffers(audioChunksRef.current, ctx);
@@ -220,30 +220,42 @@ export default function App() {
 
 
   const handleStartGeneration = () => {
-    if (!appState.script.trim()) {
+    const isSolo = appState.mode === 'solo';
+    const hasContent = isSolo ? appState.script.trim() : appState.duoScript.length > 0;
+
+    if (!hasContent) {
       setAppState(prev => ({ ...prev, error: "Please write a script first." }));
       return;
     }
 
-    // Only start if we don't have existing generated segments (unless resetting)
-    // If user is coming back to step 2 after generating, we might want to warn or reset.
-    // For now, assume if segments exist and are completed, we are just re-viewing.
-    // If they click generate again, we reset segments.
-    
     // Clear old audio
     audioChunksRef.current = [];
     if (appState.combinedAudioUrl) {
       URL.revokeObjectURL(appState.combinedAudioUrl);
     }
 
-    // Chunk the text
-    const textChunks = chunkText(appState.script);
-    
-    const newSegments: PodcastSegment[] = textChunks.map((text, index) => ({
-      id: index + 1,
-      text,
-      status: 'pending'
-    }));
+    let newSegments: PodcastSegment[] = [];
+
+    if (isSolo) {
+        // Chunk the text for Solo mode
+        const textChunks = chunkText(appState.script);
+        newSegments = textChunks.map((text, index) => ({
+            id: index + 1,
+            text,
+            status: 'pending',
+            voiceId: selectedVoice // Explicitly set it, though optional for solo
+        }));
+    } else {
+        // Create segments for Duo mode
+        // Note: We are doing 1:1 Turn to Segment mapping here. 
+        // If a turn is HUGE, it might need splitting, but for simplicity/dialogue flow, we keep 1:1 for now.
+        newSegments = appState.duoScript.map((turn, index) => ({
+            id: index + 1,
+            text: turn.text,
+            status: 'pending',
+            voiceId: turn.speaker === 'A' ? appState.voiceAssignments.speakerA : appState.voiceAssignments.speakerB
+        })).filter(s => s.text.trim().length > 0);
+    }
 
     setAppState(prev => ({
       ...prev,
@@ -254,7 +266,6 @@ export default function App() {
       segments: newSegments
     }));
     
-    // Move to next step
     setStep(3);
     scrollToTop();
   };
@@ -265,7 +276,6 @@ export default function App() {
   };
 
   const handleReset = async () => {
-      // Clean up audio
       audioChunksRef.current = [];
       if (appState.combinedAudioUrl) {
         URL.revokeObjectURL(appState.combinedAudioUrl);
@@ -276,6 +286,7 @@ export default function App() {
       setAppState(prev => ({
           ...prev, 
           script: '',
+          duoScript: [],
           combinedAudioUrl: null, 
           combinedAudioBlob: null,
           segments: [],
@@ -286,7 +297,9 @@ export default function App() {
   };
   
   const nextStep = () => {
-      if (step === 1 && !appState.script.trim()) return;
+      if (appState.mode === 'solo' && !appState.script.trim()) return;
+      if (appState.mode === 'duo' && appState.duoScript.length === 0) return;
+      
       setStep(s => s + 1);
       scrollToTop();
   };
@@ -306,6 +319,8 @@ export default function App() {
           </div>
       )
   }
+
+  const canProceedFromStep1 = appState.mode === 'solo' ? !!appState.script.trim() : appState.duoScript.length > 0;
 
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30">
@@ -340,25 +355,62 @@ export default function App() {
         
         {/* Wizard Stepper */}
         <div className="mt-4 mb-8">
-            <WizardStepper currentStep={step} steps={['Script', 'Voice', 'Produce']} />
+            <WizardStepper currentStep={step} steps={['Script', 'Cast', 'Produce']} />
         </div>
 
-        {/* Step 1: Script Editor */}
+        {/* Step 1: Script */}
         {step === 1 && (
-            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 flex flex-col h-[60vh] sm:h-[500px]">
-                <ScriptEditor
-                    value={appState.script}
-                    onChange={(text) => setAppState(prev => ({ ...prev, script: text }))}
-                    disabled={appState.isGenerating}
-                />
+            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
+                
+                {/* Mode Toggles */}
+                <div className="flex rounded-xl bg-slate-800 p-1 border border-slate-700 w-full sm:w-fit">
+                    <button
+                        onClick={() => setAppState(prev => ({ ...prev, mode: 'solo' }))}
+                        className={`flex items-center justify-center flex-1 sm:flex-initial px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${appState.mode === 'solo' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-700/50'}`}
+                    >
+                        <Mic2 className="w-4 h-4 mr-2" />
+                        Single Narrator
+                    </button>
+                    <button
+                        onClick={() => setAppState(prev => ({ ...prev, mode: 'duo' }))}
+                        className={`flex items-center justify-center flex-1 sm:flex-initial px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${appState.mode === 'duo' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-700/50'}`}
+                    >
+                        <Users className="w-4 h-4 mr-2" />
+                        Character Duo
+                    </button>
+                </div>
+
+                {appState.mode === 'solo' ? (
+                     <div className="flex flex-col h-[60vh] sm:h-[500px]">
+                        <ScriptEditor
+                            value={appState.script}
+                            onChange={(text) => setAppState(prev => ({ ...prev, script: text }))}
+                            disabled={appState.isGenerating}
+                        />
+                    </div>
+                ) : (
+                    <DuoScriptEditor
+                        turns={appState.duoScript}
+                        onChange={(turns) => setAppState(prev => ({ ...prev, duoScript: turns }))}
+                        disabled={appState.isGenerating}
+                    />
+                )}
             </div>
         )}
 
         {/* Step 2: Voice Selector */}
         {step === 2 && (
             <VoiceSelector
+                mode={appState.mode}
                 selectedVoice={selectedVoice}
+                voiceAssignments={appState.voiceAssignments}
                 onSelectVoice={setSelectedVoice}
+                onAssignVoice={(speaker, voice) => 
+                    setAppState(prev => ({
+                        ...prev, 
+                        voiceAssignments: { ...prev.voiceAssignments, [speaker === 'A' ? 'speakerA' : 'speakerB']: voice }
+                    }))
+                }
                 disabled={appState.isGenerating}
             />
         )}
@@ -430,15 +482,15 @@ export default function App() {
             {step === 1 && (
                 <button
                     onClick={nextStep}
-                    disabled={!appState.script.trim()}
+                    disabled={!canProceedFromStep1}
                     className={`
                         flex items-center px-6 py-3 rounded-full font-semibold transition-all
-                        ${!appState.script.trim() 
+                        ${!canProceedFromStep1
                             ? 'bg-slate-800 text-slate-600 cursor-not-allowed' 
                             : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-500/25'}
                     `}
                 >
-                    Select Voice
+                    {appState.mode === 'solo' ? 'Select Narrator' : 'Cast Voices'}
                     <ArrowRight className="w-4 h-4 ml-2" />
                 </button>
             )}
