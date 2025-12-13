@@ -6,10 +6,11 @@ import { DialogueTurn } from '../types';
 interface DuoScriptEditorProps {
   turns: DialogueTurn[];
   onChange: (turns: DialogueTurn[]) => void;
+  onClear?: () => void;
   disabled?: boolean;
 }
 
-const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, disabled }) => {
+const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onClear, disabled }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRefs = useRef<{ [key: string]: HTMLTextAreaElement | null }>({});
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -63,9 +64,9 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, disa
   };
 
   return (
-    <div className="flex flex-col h-full bg-slate-900 rounded-xl border border-slate-700 shadow-xl overflow-hidden">
+    <div className="flex flex-col h-full bg-slate-900 rounded-xl border border-slate-700 shadow-xl overflow-hidden relative">
       {/* Header */}
-      <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex items-center justify-between z-10 flex-none">
+      <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex items-center justify-between z-20 flex-none relative">
         <div className="flex items-center space-x-3">
             <div className="p-2 bg-indigo-500/10 rounded-lg">
                 <MessageSquare className="w-5 h-5 text-indigo-400" />
@@ -75,13 +76,24 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, disa
                 <p className="text-xs text-slate-500">Write the conversation between your two characters.</p>
             </div>
         </div>
-        <div className="text-xs font-mono px-3 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
-          {turns.length} turns
+        <div className="flex items-center space-x-4">
+            <div className="text-xs font-mono px-3 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+            {turns.length} turns
+            </div>
+            {onClear && turns.length > 0 && !disabled && (
+                <button 
+                    onClick={onClear}
+                    className="text-slate-500 hover:text-red-400 transition-colors p-1.5 rounded-lg hover:bg-slate-800"
+                    title="Clear Dialogue"
+                >
+                    <Trash2 className="w-4 h-4" />
+                </button>
+            )}
         </div>
       </div>
 
       {/* Turns List */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-slate-950/50 scroll-smooth">
+      <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-slate-950/50 scroll-smooth pb-8">
         {turns.length === 0 && (
           <div className="h-full flex flex-col items-center justify-center text-slate-500 space-y-6">
             <div className="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center mb-2">
@@ -177,7 +189,7 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, disa
       </div>
 
       {/* Footer Controls */}
-      <div className="p-4 bg-slate-900 border-t border-slate-800 flex space-x-3 shadow-[0_-10px_40px_rgba(0,0,0,0.2)] flex-none">
+      <div className="p-4 bg-slate-900 border-t border-slate-800 flex space-x-3 shadow-[0_-10px_40px_rgba(0,0,0,0.2)] flex-none z-20 relative">
         <button
           onClick={() => addTurn('A')}
           disabled={disabled}

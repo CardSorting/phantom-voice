@@ -49,6 +49,8 @@ export default function App() {
   };
 
   const scrollToTop = () => {
+    // With new layout, we might just need to scroll the active container, 
+    // but topRef logic is safe to keep as a fallback or for specific focuses.
     topRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
@@ -295,6 +297,16 @@ export default function App() {
       setStep(1);
       scrollToTop();
   };
+
+  const handleClearScript = () => {
+    if (window.confirm("Are you sure you want to clear the script? This cannot be undone.")) {
+        if (appState.mode === 'solo') {
+            setAppState(prev => ({ ...prev, script: '' }));
+        } else {
+            setAppState(prev => ({ ...prev, duoScript: [] }));
+        }
+    }
+  };
   
   const nextStep = () => {
       if (appState.mode === 'solo' && !appState.script.trim()) return;
@@ -323,11 +335,11 @@ export default function App() {
   const canProceedFromStep1 = appState.mode === 'solo' ? !!appState.script.trim() : appState.duoScript.length > 0;
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30">
+    <div className="h-screen supports-[height:100dvh]:h-[100dvh] bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 overflow-hidden">
       <div ref={topRef} />
       
       {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-50 flex-none">
+      <header className="flex-none border-b border-slate-800 bg-slate-900/80 backdrop-blur-md z-50">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-3 cursor-pointer" onClick={() => {if(!appState.isGenerating) setStep(1)}}>
             <div className="w-8 h-8 sm:w-10 sm:h-10 bg-indigo-600 rounded-lg flex items-center justify-center shadow-lg shadow-indigo-500/20">
@@ -350,18 +362,17 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className={`flex-1 flex flex-col w-full mx-auto p-4 sm:p-6 pb-24 ${step === 1 ? 'max-w-5xl' : 'max-w-3xl'}`}>
+      {/* Main Content Area - Flexible & Scrollable based on Step */}
+      <main className={`flex-1 flex flex-col min-h-0 w-full mx-auto p-4 sm:p-6 ${step === 1 ? 'max-w-5xl' : 'max-w-3xl'}`}>
         
-        {/* Wizard Stepper */}
-        <div className="mt-4 mb-6 flex-none">
+        {/* Wizard Stepper - Always Fixed Height */}
+        <div className="flex-none mt-2 mb-6">
             <WizardStepper currentStep={step} steps={['Script', 'Cast', 'Produce']} />
         </div>
 
-        {/* Step 1: Script */}
+        {/* Step 1: Script - Fixed Layout (Internal Scroll) */}
         {step === 1 && (
             <div className="flex-1 flex flex-col min-h-0 animate-in fade-in slide-in-from-bottom-4 duration-500 gap-4">
-                
                 {/* Mode Toggles */}
                 <div className="flex-none flex rounded-xl bg-slate-800 p-1 border border-slate-700 w-full sm:w-fit mx-auto sm:mx-0">
                     <button
@@ -380,17 +391,19 @@ export default function App() {
                     </button>
                 </div>
 
-                <div className="flex-1 min-h-[400px] flex flex-col">
+                <div className="flex-1 min-h-[300px] flex flex-col">
                   {appState.mode === 'solo' ? (
                         <ScriptEditor
                             value={appState.script}
                             onChange={(text) => setAppState(prev => ({ ...prev, script: text }))}
+                            onClear={handleClearScript}
                             disabled={appState.isGenerating}
                         />
                   ) : (
                       <DuoScriptEditor
                           turns={appState.duoScript}
                           onChange={(turns) => setAppState(prev => ({ ...prev, duoScript: turns }))}
+                          onClear={handleClearScript}
                           disabled={appState.isGenerating}
                       />
                   )}
@@ -398,9 +411,9 @@ export default function App() {
             </div>
         )}
 
-        {/* Step 2: Voice Selector */}
+        {/* Step 2: Voice Selector - Scrollable Page */}
         {step === 2 && (
-            <div className="flex-1">
+            <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 pb-4">
               <VoiceSelector
                   mode={appState.mode}
                   selectedVoice={selectedVoice}
@@ -417,9 +430,9 @@ export default function App() {
             </div>
         )}
 
-        {/* Step 3: Production */}
+        {/* Step 3: Production - Scrollable Page */}
         {step === 3 && (
-            <div className="flex-1 animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
+            <div className="flex-1 animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6 overflow-y-auto custom-scrollbar pr-2 pb-4">
                 
                 {/* Result Player */}
                 {appState.combinedAudioUrl && (
@@ -466,9 +479,9 @@ export default function App() {
 
       </main>
 
-      {/* Bottom Navigation Bar */}
-      <div className="fixed bottom-0 left-0 right-0 bg-slate-900 border-t border-slate-800 p-4 z-40">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
+      {/* Footer Navigation - Fixed to bottom of Flex Container (Visually Fixed) */}
+      <div className="flex-none bg-slate-900 border-t border-slate-800 p-4 z-40">
+        <div className={`mx-auto flex items-center justify-between ${step === 1 ? 'max-w-5xl' : 'max-w-3xl'}`}>
             {step > 1 && !appState.isGenerating ? (
                 <button 
                     onClick={prevStep}
@@ -518,6 +531,23 @@ export default function App() {
             )}
         </div>
       </div>
+      
+      {/* Global Styles for Scrollbar */}
+      <style>{`
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: rgba(30, 41, 59, 0.5);
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: rgba(71, 85, 105, 0.8);
+          border-radius: 3px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: rgba(100, 116, 139, 0.9);
+        }
+      `}</style>
     </div>
   );
 }
