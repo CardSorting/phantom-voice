@@ -2,7 +2,7 @@
 import { GoogleGenAI, Modality } from "@google/genai";
 import { VoiceName } from '../types';
 
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 5;
 
 export class GeminiService {
   private client: GoogleGenAI;
@@ -49,21 +49,31 @@ export class GeminiService {
         console.warn(`Gemini TTS Attempt ${attempt}/${MAX_RETRIES} failed:`, error);
         lastError = error;
         
-        // Retry on 500/503/RPC errors or "Internal error"
+        // Retry on 429 (Quota), 500/503 (Server), or generic network errors
         const isRetryable = 
+            error.status === 429 ||
             error.status === 500 || 
             error.status === 503 || 
-            error.message?.includes('Internal error') ||
-            error.message?.includes('xhr error') ||
-            error.message?.includes('upstream');
+            (error.message && (
+                error.message.includes('Internal error') ||
+                error.message.includes('xhr error') ||
+                error.message.includes('upstream') ||
+                error.message.includes('quota') || 
+                error.message.includes('RESOURCE_EXHAUSTED')
+            ));
 
         if (attempt < MAX_RETRIES && isRetryable) {
-          // Exponential backoff: 1000, 2000, 4000...
-          const delay = Math.pow(2, attempt - 1) * 1000;
+          // Exponential backoff
+          // For 429s (Quota), we start with a large delay (15s) to allow bucket refill.
+          // Sequence for 429: 15s, 30s, 60s, 120s...
+          // For others: 2s, 4s, 8s...
+          const baseDelay = error.status === 429 ? 15000 : 2000;
+          const delay = Math.pow(2, attempt - 1) * baseDelay;
+          
           console.log(`Retrying in ${delay}ms...`);
           await new Promise(resolve => setTimeout(resolve, delay));
         } else {
-            // If it's not retryable (e.g. 400 Bad Request), throw immediately
+            // If it's not retryable (e.g. 400 Bad Request) or max retries reached
             if (!isRetryable) throw error;
         }
       }

@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Radio, Sparkles, AlertCircle, StopCircle, ArrowRight, ArrowLeft, RefreshCw, Play, Loader2, Mic2, Users } from 'lucide-react';
+import { Radio, Sparkles, AlertCircle, StopCircle, ArrowRight, ArrowLeft, RefreshCw, Play, Loader2, Mic2, Users, X, Trash2 } from 'lucide-react';
 import ScriptEditor from './components/ScriptEditor';
 import DuoScriptEditor from './components/DuoScriptEditor';
 import VoiceSelector from './components/VoiceSelector';
@@ -17,6 +17,7 @@ export default function App() {
   const [step, setStep] = useState(1);
   const [selectedVoice, setSelectedVoice] = useState<VoiceName>(VoiceName.Charon);
   const [isRestoring, setIsRestoring] = useState(true);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
   
   const [appState, setAppState] = useState<PodcastState>({
     mode: 'solo',
@@ -161,6 +162,13 @@ export default function App() {
       }));
 
       try {
+        // Rate Limiting: Add a SIGNIFICANT delay between requests to avoid 429 errors.
+        // The API (Gemini Flash 2.5 TTS) has a strict rate limit of 10 requests per minute (1 every 6 seconds).
+        // We set the delay to 10 seconds to be extremely safe and allow for retry buffers.
+        if (nextSegmentIndex > 0) {
+            await new Promise(resolve => setTimeout(resolve, 10000));
+        }
+
         // Determine voice: Use segment-specific voiceId (Duo) or global selectedVoice (Solo)
         const targetVoice = segment.voiceId || selectedVoice;
 
@@ -183,7 +191,7 @@ export default function App() {
         setAppState(prev => ({
           ...prev,
           segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'error' } : s),
-          error: `Failed to generate Part ${segment.id}. Stopping.`
+          error: `Failed to generate Part ${segment.id}: ${err.message || 'Unknown error'}`
         }));
         setAppState(prev => ({ ...prev, isGenerating: false }));
       } finally {
@@ -299,13 +307,16 @@ export default function App() {
   };
 
   const handleClearScript = () => {
-    if (window.confirm("Are you sure you want to clear the script? This cannot be undone.")) {
-        if (appState.mode === 'solo') {
-            setAppState(prev => ({ ...prev, script: '' }));
-        } else {
-            setAppState(prev => ({ ...prev, duoScript: [] }));
-        }
+    setShowClearConfirm(true);
+  };
+
+  const confirmClearScript = () => {
+    if (appState.mode === 'solo') {
+        setAppState(prev => ({ ...prev, script: '' }));
+    } else {
+        setAppState(prev => ({ ...prev, duoScript: [] }));
     }
+    setShowClearConfirm(false);
   };
   
   const nextStep = () => {
@@ -335,9 +346,40 @@ export default function App() {
   const canProceedFromStep1 = appState.mode === 'solo' ? !!appState.script.trim() : appState.duoScript.length > 0;
 
   return (
-    <div className="h-screen supports-[height:100dvh]:h-[100dvh] bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 overflow-hidden">
+    <div className="h-screen supports-[height:100dvh]:h-[100dvh] bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 overflow-hidden relative">
       <div ref={topRef} />
       
+      {/* Confirmation Modal */}
+      {showClearConfirm && (
+        <div className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+            <div className="bg-slate-800 rounded-2xl border border-slate-700 shadow-2xl max-w-sm w-full p-6 animate-in zoom-in-95 duration-200 scale-100">
+                <div className="flex items-center space-x-3 mb-4 text-red-400">
+                    <div className="p-2 bg-red-500/10 rounded-lg">
+                        <Trash2 className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-lg font-bold text-slate-100">Clear Script?</h3>
+                </div>
+                <p className="text-slate-400 mb-6 text-sm leading-relaxed">
+                    Are you sure you want to delete your entire script? This action cannot be undone.
+                </p>
+                <div className="flex space-x-3">
+                    <button 
+                        onClick={() => setShowClearConfirm(false)}
+                        className="flex-1 py-2.5 rounded-lg border border-slate-600 text-slate-300 font-medium hover:bg-slate-700 transition-colors"
+                    >
+                        Cancel
+                    </button>
+                    <button 
+                        onClick={confirmClearScript}
+                        className="flex-1 py-2.5 rounded-lg bg-red-600 text-white font-bold hover:bg-red-500 transition-colors shadow-lg shadow-red-900/20"
+                    >
+                        Yes, Clear It
+                    </button>
+                </div>
+            </div>
+        </div>
+      )}
+
       {/* Header */}
       <header className="flex-none border-b border-slate-800 bg-slate-900/80 backdrop-blur-md z-50">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
