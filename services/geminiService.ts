@@ -64,10 +64,10 @@ export class GeminiService {
 
         if (attempt < MAX_RETRIES && isRetryable) {
           // Exponential backoff
-          // For 429s (Quota), we start with a large delay (15s) to allow bucket refill.
-          // Sequence for 429: 15s, 30s, 60s, 120s...
+          // For 429s (Quota), we start with a large delay (30s) to allow bucket refill.
+          // Sequence for 429: 30s, 60s, 120s...
           // For others: 2s, 4s, 8s...
-          const baseDelay = error.status === 429 ? 15000 : 2000;
+          const baseDelay = error.status === 429 ? 30000 : 2000;
           const delay = Math.pow(2, attempt - 1) * baseDelay;
           
           console.log(`Retrying in ${delay}ms...`);

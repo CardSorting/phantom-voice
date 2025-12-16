@@ -163,10 +163,10 @@ export default function App() {
 
       try {
         // Rate Limiting: Add a SIGNIFICANT delay between requests to avoid 429 errors.
-        // The API (Gemini Flash 2.5 TTS) has a strict rate limit of 10 requests per minute (1 every 6 seconds).
-        // We set the delay to 10 seconds to be extremely safe and allow for retry buffers.
+        // The API (Gemini Flash 2.5 TTS) has a strict rate limit of 10 requests per minute.
+        // We set the delay to 15 seconds to restrict usage to ~4 requests/min, providing a large safety margin.
         if (nextSegmentIndex > 0) {
-            await new Promise(resolve => setTimeout(resolve, 10000));
+            await new Promise(resolve => setTimeout(resolve, 15000));
         }
 
         // Determine voice: Use segment-specific voiceId (Duo) or global selectedVoice (Solo)
