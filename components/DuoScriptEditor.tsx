@@ -1,6 +1,6 @@
 
 import React, { useRef, useEffect, useState } from 'react';
-import { Trash2, Plus, MessageSquare, User, UserCheck, FileUp, FileJson, X, AlertCircle } from 'lucide-react';
+import { Trash2, Plus, MessageSquare, User, UserCheck, FileUp, FileJson, X, AlertCircle, Copy, Check } from 'lucide-react';
 import { DialogueTurn } from '../types';
 
 interface DuoScriptEditorProps {
@@ -16,6 +16,7 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [isTemplateCopied, setIsTemplateCopied] = useState(false);
 
   // Auto-resize textareas
   useEffect(() => {
@@ -107,21 +108,19 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
     fileInputRef.current?.click();
   };
 
-  const downloadTemplate = () => {
+  const copyTemplate = async () => {
     const template = [
       { speaker: "A", text: "Welcome to today's deep dive into artificial intelligence." },
       { speaker: "B", text: "Thanks! I'm excited to discuss how generative models are changing the game." },
       { speaker: "A", text: "It really is a fascinating field. Where do you want to start?" }
     ];
-    const blob = new Blob([JSON.stringify(template, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'podcast_template.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    try {
+        await navigator.clipboard.writeText(JSON.stringify(template, null, 2));
+        setIsTemplateCopied(true);
+        setTimeout(() => setIsTemplateCopied(false), 2000);
+    } catch (err) {
+        console.error("Failed to copy template", err);
+    }
   };
 
   return (
@@ -154,12 +153,21 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
               </div>
             )}
             <button
-                onClick={downloadTemplate}
-                className="flex items-center px-3 py-1.5 rounded-lg bg-slate-800 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-white transition-all text-xs font-semibold"
-                title="Download JSON Template"
+                onClick={copyTemplate}
+                className="flex items-center px-3 py-1.5 rounded-lg bg-slate-800 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-white transition-all text-xs font-semibold w-28 justify-center"
+                title="Copy JSON Template"
             >
-                <FileJson className="w-3.5 h-3.5 mr-1.5" />
-                Template
+                {isTemplateCopied ? (
+                    <>
+                        <Check className="w-3.5 h-3.5 mr-1.5 text-green-400" />
+                        <span className="text-green-400">Copied</span>
+                    </>
+                ) : (
+                    <>
+                        <Copy className="w-3.5 h-3.5 mr-1.5" />
+                        Template
+                    </>
+                )}
             </button>
             <button
                 onClick={triggerFileInput}
