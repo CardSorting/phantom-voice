@@ -1,5 +1,5 @@
 
-export function chunkText(text: string, maxLength: number = 12000): string[] {
+export function chunkText(text: string, maxLength: number = 30000): string[] {
   if (!text) return [];
   
   // Sanitize text to remove control characters but keep normal whitespace/punctuation
@@ -71,12 +71,12 @@ export function chunkText(text: string, maxLength: number = 12000): string[] {
 }
 
 /**
- * Groups dialogue turns into large batches for Multi-Speaker TTS processing.
- * Using a higher limit of turns and characters to significantly reduce API roundtrips.
+ * Groups dialogue turns into massive batches for Multi-Speaker TTS processing.
+ * Using 30,000 characters as the upper limit.
  */
 import { DialogueTurn } from '../types';
 
-export function batchDialogue(turns: DialogueTurn[], maxTurns = 30, maxChars = 12000): DialogueTurn[][] {
+export function batchDialogue(turns: DialogueTurn[], maxTurns = 60, maxChars = 30000): DialogueTurn[][] {
     const batches: DialogueTurn[][] = [];
     let currentBatch: DialogueTurn[] = [];
     let currentChars = 0;

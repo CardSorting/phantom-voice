@@ -1,13 +1,13 @@
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Radio, Sparkles, AlertCircle, StopCircle, ArrowRight, ArrowLeft, RefreshCw, Play, Loader2, Mic2, Users, X, Trash2 } from 'lucide-react';
+import { Radio, Sparkles, AlertCircle, StopCircle, ArrowRight, ArrowLeft, RefreshCw, Play, Loader2, Mic2, Users, Trash2, Clock } from 'lucide-react';
 import ScriptEditor from './components/ScriptEditor';
 import DuoScriptEditor from './components/DuoScriptEditor';
 import VoiceSelector from './components/VoiceSelector';
 import AudioPlayer from './components/AudioPlayer';
 import SegmentList from './components/SegmentList';
 import WizardStepper from './components/WizardStepper';
-import { VoiceName, PodcastState, PodcastSegment, PodcastMode, DialogueTurn } from './types';
+import { VoiceName, PodcastState, PodcastSegment, DialogueTurn } from './types';
 import { geminiService } from './services/geminiService';
 import { decodeAudioData, audioBufferToWav, mergeBuffers, createBufferFromFloat32 } from './utils/audioUtils';
 import { chunkText, batchDialogue } from './utils/textUtils';
@@ -34,11 +34,14 @@ export default function App() {
     error: null,
   });
 
-  const processingRef = useRef<boolean>(false);
   const topRef = useRef<HTMLDivElement>(null);
   const saveTimeoutRef = useRef<any>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const audioChunksRef = useRef<AudioBuffer[]>([]);
+  
+  // Use a fixed-size array to store buffers to guarantee order even if they finish out of sequence
+  const audioChunksRef = useRef<(AudioBuffer | null)[]>([]);
+  const lastStartTimeRef = useRef<number>(0);
+  const queueActiveRef = useRef<boolean>(false);
 
   const getAudioContext = () => {
     if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
@@ -71,16 +74,15 @@ export default function App() {
 
           if (meta.segments.length > 0) {
              const ctx = getAudioContext();
-             const chunks: AudioBuffer[] = [];
-             const sortedSegments = [...meta.segments].sort((a,b) => a.id - b.id);
+             const chunks: (AudioBuffer | null)[] = new Array(meta.segments.length).fill(null);
              let allAudioFound = true;
 
-             for (const seg of sortedSegments) {
+             for (let i = 0; i < meta.segments.length; i++) {
+               const seg = meta.segments[i];
                if (seg.status === 'completed') {
                  const pcmData = await storageUtils.loadAudioChunk(seg.id);
                  if (pcmData) {
-                   const buffer = createBufferFromFloat32(pcmData, ctx);
-                   chunks.push(buffer);
+                   chunks[i] = createBufferFromFloat32(pcmData, ctx);
                  } else {
                    allAudioFound = false;
                  }
@@ -121,82 +123,126 @@ export default function App() {
     }, 1000);
   }, [appState, selectedVoice, step, isRestoring]);
 
+  /**
+   * Parallel Pipelined Worker
+   * Respects 10 RPM (6.3s spacing) but starts next request before current one finishes.
+   */
   useEffect(() => {
-    const processQueue = async () => {
-      if (processingRef.current || !appState.isGenerating) return;
+    if (!appState.isGenerating || isRestoring || queueActiveRef.current) return;
 
-      const nextSegmentIndex = appState.segments.findIndex(s => s.status === 'pending');
-      
-      if (nextSegmentIndex === -1) {
-        if (appState.segments.length > 0 && appState.segments.every(s => s.status === 'completed')) {
-             await finalizeAudio();
-        }
-        setAppState(prev => ({ ...prev, isGenerating: false }));
-        return;
-      }
-
-      processingRef.current = true;
-      const segment = appState.segments[nextSegmentIndex];
-
-      setAppState(prev => ({
-        ...prev,
-        segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'generating' } : s)
-      }));
-
-      try {
-        // Refined Rate Limiting: 6.2s delay for strict 10 RPM limits.
-        if (nextSegmentIndex > 0) {
-            const jitter = Math.random() * 500;
-            await new Promise(resolve => setTimeout(resolve, 6200 + jitter));
-        }
-
-        let base64Audio: string;
+    const runQueue = async () => {
+        queueActiveRef.current = true;
         
-        if (appState.mode === 'solo') {
-            base64Audio = await geminiService.generateSpeech(segment.text, selectedVoice);
-        } else {
-            const turns: DialogueTurn[] = JSON.parse(segment.text);
-            base64Audio = await geminiService.generateMultiSpeakerSpeech(
-                turns, 
-                appState.voiceAssignments.speakerA, 
-                appState.voiceAssignments.speakerB
-            );
+        while (appState.isGenerating) {
+            // Find the index of the next pending segment
+            // We read from the current appState indirectly via a functional update check later
+            // but for the loop we need a way to look at the latest segments.
+            let targetIndex = -1;
+            setAppState(prev => {
+                targetIndex = prev.segments.findIndex(s => s.status === 'pending');
+                return prev;
+            });
+
+            if (targetIndex === -1) {
+                // Check if any are still generating
+                let generatingCount = 0;
+                setAppState(prev => {
+                    generatingCount = prev.segments.filter(s => s.status === 'generating').length;
+                    return prev;
+                });
+
+                if (generatingCount === 0) {
+                    const allDone = audioChunksRef.current.every(c => c !== null) && audioChunksRef.current.length > 0;
+                    if (allDone) await finalizeAudio();
+                    setAppState(prev => ({ ...prev, isGenerating: false }));
+                    break;
+                }
+                
+                // Wait a bit and check again for finished tasks
+                await new Promise(r => setTimeout(r, 1000));
+                continue;
+            }
+
+            // Rate limit check: Space out STARTS of requests
+            const now = Date.now();
+            const timeSinceLastStart = now - lastStartTimeRef.current;
+            const minGap = 6300; 
+            if (timeSinceLastStart < minGap) {
+                await new Promise(r => setTimeout(r, minGap - timeSinceLastStart));
+            }
+
+            lastStartTimeRef.current = Date.now();
+            const segmentIndex = targetIndex;
+            
+            // Fire and forget the worker for THIS specific segment
+            // (Don't await it, just continue the loop to the next 6.3s gap)
+            processSegment(segmentIndex);
         }
         
-        const ctx = getAudioContext();
-        const newSegmentBuffer = await decodeAudioData(base64Audio, ctx);
-        
-        audioChunksRef.current.push(newSegmentBuffer);
-        await storageUtils.saveAudioChunk(segment.id, newSegmentBuffer.getChannelData(0));
-
-        setAppState(prev => ({
-          ...prev,
-          segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'completed' } : s)
-        }));
-
-      } catch (err: any) {
-        console.error(`Error processing segment ${segment.id}:`, err);
-        setAppState(prev => ({
-          ...prev,
-          segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'error' } : s),
-          error: `Production stalled at Batch ${segment.id}. ${err.message || 'Unknown error'}`
-        }));
-        setAppState(prev => ({ ...prev, isGenerating: false }));
-      } finally {
-        processingRef.current = false;
-      }
+        queueActiveRef.current = false;
     };
 
-    if (appState.isGenerating && !isRestoring) {
-      processQueue();
-    }
-  }, [appState.segments, appState.isGenerating, selectedVoice, isRestoring]);
+    const processSegment = async (index: number) => {
+        let segmentId = 0;
+        let segmentText = '';
+        
+        setAppState(prev => {
+            const seg = prev.segments[index];
+            segmentId = seg.id;
+            segmentText = seg.text;
+            return {
+                ...prev,
+                segments: prev.segments.map((s, i) => i === index ? { ...s, status: 'generating' } : s)
+            };
+        });
+
+        try {
+            let base64Audio: string;
+            if (appState.mode === 'solo') {
+                base64Audio = await geminiService.generateSpeech(segmentText, selectedVoice);
+            } else {
+                const turns: DialogueTurn[] = JSON.parse(segmentText);
+                base64Audio = await geminiService.generateMultiSpeakerSpeech(
+                    turns, 
+                    appState.voiceAssignments.speakerA, 
+                    appState.voiceAssignments.speakerB
+                );
+            }
+
+            const ctx = getAudioContext();
+            const buffer = await decodeAudioData(base64Audio, ctx);
+            
+            // Store at correct index to maintain order
+            audioChunksRef.current[index] = buffer;
+            await storageUtils.saveAudioChunk(segmentId, buffer.getChannelData(0));
+
+            setAppState(prev => ({
+                ...prev,
+                segments: prev.segments.map((s, i) => i === index ? { ...s, status: 'completed' } : s)
+            }));
+
+        } catch (err: any) {
+            console.error(`Segment ${segmentId} failed:`, err);
+            setAppState(prev => ({
+                ...prev,
+                segments: prev.segments.map((s, i) => i === index ? { ...s, status: 'error' } : s),
+                error: `Production error at Batch ${segmentId}. ${err.message || 'Check connection.'}`,
+                isGenerating: false
+            }));
+        }
+    };
+
+    runQueue();
+  }, [appState.isGenerating]);
 
   const finalizeAudio = async () => {
     try {
         const ctx = getAudioContext();
-        if (audioChunksRef.current.length > 0) {
-            const masterBuffer = mergeBuffers(audioChunksRef.current, ctx);
+        // Filter out any potential nulls (shouldn't be any if all segments completed)
+        const validBuffers = audioChunksRef.current.filter((b): b is AudioBuffer => b !== null);
+        
+        if (validBuffers.length > 0) {
+            const masterBuffer = mergeBuffers(validBuffers, ctx);
             if (masterBuffer) {
                 const wavBlob = audioBufferToWav(masterBuffer);
                 const url = URL.createObjectURL(wavBlob);
@@ -208,8 +254,8 @@ export default function App() {
             }
         }
     } catch (e) {
-        console.error("Error assembling audio", e);
-        setAppState(prev => ({ ...prev, error: "Failed to assemble final audio." }));
+        console.error("Assembly error:", e);
+        setAppState(prev => ({ ...prev, error: "Assembly failed. Reload and try again." }));
     }
   };
 
@@ -222,28 +268,28 @@ export default function App() {
       return;
     }
 
-    audioChunksRef.current = [];
+    lastStartTimeRef.current = 0;
     if (appState.combinedAudioUrl) URL.revokeObjectURL(appState.combinedAudioUrl);
 
     let newSegments: PodcastSegment[] = [];
 
     if (isSolo) {
-        // Ultra-High speed solo chunking (12,000 chars)
-        const textChunks = chunkText(appState.script, 12000);
+        const textChunks = chunkText(appState.script, 30000);
         newSegments = textChunks.map((text, index) => ({
             id: index + 1,
             text,
             status: 'pending'
         }));
     } else {
-        // Massive Duo Batching (Up to 30 turns per request, 12k chars)
-        const batches = batchDialogue(appState.duoScript, 30, 12000);
+        const batches = batchDialogue(appState.duoScript, 60, 30000);
         newSegments = batches.map((batch, index) => ({
             id: index + 1,
             text: JSON.stringify(batch),
             status: 'pending'
         }));
     }
+
+    audioChunksRef.current = new Array(newSegments.length).fill(null);
 
     setAppState(prev => ({
       ...prev,
@@ -260,7 +306,7 @@ export default function App() {
 
   const handleStop = () => {
     setAppState(prev => ({ ...prev, isGenerating: false }));
-    processingRef.current = false;
+    queueActiveRef.current = false;
   };
 
   const handleReset = async () => {
@@ -304,13 +350,16 @@ export default function App() {
           <div className="min-h-screen bg-slate-900 flex items-center justify-center">
               <div className="text-center">
                   <Loader2 className="w-10 h-10 text-indigo-500 animate-spin mx-auto mb-4" />
-                  <p className="text-slate-400 font-medium">Resuming Session...</p>
+                  <p className="text-slate-400 font-medium">Restoring Session...</p>
               </div>
           </div>
       )
   }
 
   const canProceedFromStep1 = appState.mode === 'solo' ? !!appState.script.trim() : appState.duoScript.length > 0;
+  const totalCompleted = appState.segments.filter(s => s.status === 'completed').length;
+  const totalBatches = appState.segments.length;
+  const estRemainingSeconds = appState.isGenerating ? (totalBatches - totalCompleted) * 6.3 : 0;
 
   return (
     <div className="h-screen supports-[height:100dvh]:h-[100dvh] bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 overflow-hidden relative">
@@ -348,7 +397,7 @@ export default function App() {
              {appState.isGenerating && (
                 <div className="px-3 py-1 bg-indigo-500/10 rounded-full border border-indigo-500/20 flex items-center space-x-2 animate-pulse">
                      <div className="w-1.5 h-1.5 rounded-full bg-indigo-500"></div>
-                     <span className="text-xs font-medium text-indigo-300">Producing</span>
+                     <span className="text-xs font-medium text-indigo-300 uppercase tracking-widest">Live Production</span>
                 </div>
              )}
           </div>
@@ -391,27 +440,48 @@ export default function App() {
 
         {step === 3 && (
             <div className="flex-1 animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6 overflow-y-auto custom-scrollbar pr-2 pb-4">
+                {appState.isGenerating && (
+                    <div className="bg-slate-800/50 border border-indigo-500/20 rounded-xl p-4 flex items-center justify-between">
+                         <div className="flex items-center space-x-3">
+                            <div className="w-10 h-10 rounded-full bg-indigo-500/10 flex items-center justify-center">
+                                <Clock className="w-5 h-5 text-indigo-400 animate-pulse" />
+                            </div>
+                            <div>
+                                <p className="text-xs text-slate-400 font-medium">Estimated Completion</p>
+                                <p className="text-sm font-bold text-white">~{Math.ceil(estRemainingSeconds)}s remaining</p>
+                            </div>
+                         </div>
+                         <div className="text-right">
+                             <p className="text-[10px] text-indigo-400 font-bold uppercase tracking-widest">Pipelined throughput</p>
+                             <p className="text-xs text-slate-500">10 Requests / Minute</p>
+                         </div>
+                    </div>
+                )}
+
                 {appState.combinedAudioUrl && (
                     <div className="bg-slate-800/80 backdrop-blur rounded-2xl border border-indigo-500/30 p-1 shadow-2xl">
                          <div className="bg-slate-900/50 rounded-xl p-6">
                             <div className="flex items-center justify-center mb-6">
-                                <div className="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center animate-pulse">
+                                <div className="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center animate-bounce">
                                     <Sparkles className="w-8 h-8 text-indigo-400" />
                                 </div>
                             </div>
-                            <h2 className="text-center text-xl font-bold text-white mb-2">Episode Ready!</h2>
-                            <p className="text-center text-slate-400 text-sm mb-6">Optimized long-form production complete. Your podcast is ready.</p>
+                            <h2 className="text-center text-xl font-bold text-white mb-2">Podcast Finalized</h2>
+                            <p className="text-center text-slate-400 text-sm mb-6">Ultra-fast high-density production complete.</p>
                             <AudioPlayer audioUrl={appState.combinedAudioUrl} onReset={() => {}} />
                          </div>
                     </div>
                 )}
+                
                 {appState.error && (
                     <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 flex items-start space-x-3">
                         <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
                         <div><h3 className="text-sm font-semibold text-red-200">Production Error</h3><p className="text-sm text-red-300/80 mt-1">{appState.error}</p></div>
                     </div>
                 )}
+                
                 <SegmentList segments={appState.segments} />
+                
                 {!appState.isGenerating && (
                     <button onClick={handleReset} className="w-full py-3 rounded-xl border border-slate-700 text-slate-400 hover:bg-slate-800 hover:text-white transition-colors flex items-center justify-center space-x-2">
                         <RefreshCw className="w-4 h-4" /><span>Start New Episode</span>
