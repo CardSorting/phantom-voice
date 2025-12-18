@@ -134,8 +134,8 @@ export default function App() {
   }, [appState, selectedVoice, step, isRestoring]);
 
   /**
-   * Parallel Pipelined Worker
-   * Respects 10 RPM (6.3s spacing) but starts next request before current one finishes.
+   * SERIAL WORKER QUEUE
+   * Processes one segment at a time to ensure maximum stability.
    */
   useEffect(() => {
     // Only start if not already active and we should be generating
@@ -150,14 +150,13 @@ export default function App() {
             const targetIndex = currentSegments.findIndex(s => s.status === 'pending');
 
             if (targetIndex === -1) {
-                // Check if any are still generating
+                // Check if any are still generating (shouldn't be in serial mode, but good safety)
                 const generatingCount = currentSegments.filter(s => s.status === 'generating').length;
 
                 if (generatingCount === 0) {
                     // Double check completion
                     const allDone = currentSegments.every(s => s.status === 'completed');
                     if (allDone) {
-                         // Ensure we have audio for all
                          const hasAudio = audioChunksRef.current.every((c, i) => c !== null || currentSegments[i].status !== 'completed');
                          if (hasAudio) await finalizeAudio();
                     }
@@ -166,43 +165,31 @@ export default function App() {
                     break;
                 }
                 
-                // Wait a bit and check again for finished tasks
                 await new Promise(r => setTimeout(r, 1000));
                 continue;
             }
 
-            // Rate limit check: Space out STARTS of requests
-            const now = Date.now();
-            const timeSinceLastStart = now - lastStartTimeRef.current;
-            // INCREASED TO 10 SECONDS TO PREVENT 429 ERRORS
-            const minGap = 10000; 
-            if (timeSinceLastStart < minGap) {
-                await new Promise(r => setTimeout(r, minGap - timeSinceLastStart));
-            }
+            // SERIAL PROCESSING: Await the specific segment
+            // This ensures we never have >1 request in flight
+            await processSegment(targetIndex);
+            
+            // Small cool-down between requests to be nice to the API
+            await new Promise(r => setTimeout(r, 2000));
 
             // Re-check state after wait in case user stopped
             if (!isGeneratingRef.current) break;
-
-            lastStartTimeRef.current = Date.now();
-            const segmentIndex = targetIndex;
-            
-            // Fire and forget the worker for THIS specific segment
-            processSegment(segmentIndex);
         }
         
         queueActiveRef.current = false;
     };
 
     const processSegment = async (index: number) => {
-        // Grab data from ref to ensure we have the right segment
-        // (Though index should be stable)
         const segment = segmentsRef.current[index];
         if (!segment) return;
 
         const segmentId = segment.id;
         const segmentText = segment.text;
         
-        // Optimistically update status to prevent double-processing
         setAppState(prev => ({
             ...prev,
             segments: prev.segments.map((s, i) => i === index ? { ...s, status: 'generating' } : s)
@@ -224,7 +211,6 @@ export default function App() {
             const ctx = getAudioContext();
             const buffer = await decodeAudioData(base64Audio, ctx);
             
-            // Store at correct index to maintain order
             audioChunksRef.current[index] = buffer;
             await storageUtils.saveAudioChunk(segmentId, buffer.getChannelData(0));
 
@@ -238,7 +224,7 @@ export default function App() {
             setAppState(prev => ({
                 ...prev,
                 segments: prev.segments.map((s, i) => i === index ? { ...s, status: 'error' } : s),
-                error: `Production error at Batch ${segmentId}. ${err.message || 'Check connection.'}`,
+                error: `Error at Batch ${segmentId}: ${err.message || 'Server error'}. Retrying might fix it.`,
                 isGenerating: false
             }));
         }
@@ -250,7 +236,6 @@ export default function App() {
   const finalizeAudio = async () => {
     try {
         const ctx = getAudioContext();
-        // Filter out any potential nulls (shouldn't be any if all segments completed)
         const validBuffers = audioChunksRef.current.filter((b): b is AudioBuffer => b !== null);
         
         if (validBuffers.length > 0) {
@@ -285,16 +270,16 @@ export default function App() {
 
     let newSegments: PodcastSegment[] = [];
 
-    // Use extremely reduced chunk sizes (600) for stability
+    // Use extremely reduced chunk sizes (400) for stability
     if (isSolo) {
-        const textChunks = chunkText(appState.script, 600);
+        const textChunks = chunkText(appState.script, 400);
         newSegments = textChunks.map((text, index) => ({
             id: index + 1,
             text,
             status: 'pending'
         }));
     } else {
-        const batches = batchDialogue(appState.duoScript, 5, 600);
+        const batches = batchDialogue(appState.duoScript, 3, 400);
         newSegments = batches.map((batch, index) => ({
             id: index + 1,
             text: JSON.stringify(batch),
@@ -372,7 +357,8 @@ export default function App() {
   const canProceedFromStep1 = appState.mode === 'solo' ? !!appState.script.trim() : appState.duoScript.length > 0;
   const totalCompleted = appState.segments.filter(s => s.status === 'completed').length;
   const totalBatches = appState.segments.length;
-  const estRemainingSeconds = appState.isGenerating ? (totalBatches - totalCompleted) * 10 : 0;
+  // Estimate ~5-8s per serial request
+  const estRemainingSeconds = appState.isGenerating ? (totalBatches - totalCompleted) * 8 : 0;
 
   return (
     <div className="h-screen supports-[height:100dvh]:h-[100dvh] bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 overflow-hidden relative">
@@ -410,7 +396,7 @@ export default function App() {
              {appState.isGenerating && (
                 <div className="px-3 py-1 bg-indigo-500/10 rounded-full border border-indigo-500/20 flex items-center space-x-2 animate-pulse">
                      <div className="w-1.5 h-1.5 rounded-full bg-indigo-500"></div>
-                     <span className="text-xs font-medium text-indigo-300 uppercase tracking-widest">Live Production</span>
+                     <span className="text-xs font-medium text-indigo-300 uppercase tracking-widest">Processing</span>
                 </div>
              )}
           </div>
@@ -465,8 +451,8 @@ export default function App() {
                             </div>
                          </div>
                          <div className="text-right">
-                             <p className="text-[10px] text-indigo-400 font-bold uppercase tracking-widest">Pipelined throughput</p>
-                             <p className="text-xs text-slate-500">6 Requests / Minute</p>
+                             <p className="text-[10px] text-indigo-400 font-bold uppercase tracking-widest">Safe Mode</p>
+                             <p className="text-xs text-slate-500">Serial Processing</p>
                          </div>
                     </div>
                 )}

@@ -2,7 +2,7 @@
 import { GoogleGenAI, Modality } from "@google/genai";
 import { VoiceName, DialogueTurn } from '../types';
 
-const MAX_RETRIES = 3;
+const MAX_RETRIES = 5;
 
 export class GeminiService {
   private client: GoogleGenAI;
@@ -106,7 +106,11 @@ export class GeminiService {
             ));
 
         if (attempt < MAX_RETRIES && isRetryable) {
-          const baseDelay = error.status === 429 ? 30000 : 2000;
+          // Increase delay for 500 errors specifically to allow server recovery
+          let baseDelay = 2000;
+          if (error.status === 429) baseDelay = 30000;
+          if (error.status === 500) baseDelay = 5000;
+          
           const delay = Math.pow(2, attempt - 1) * baseDelay;
           await new Promise(resolve => setTimeout(resolve, delay));
         } else {
