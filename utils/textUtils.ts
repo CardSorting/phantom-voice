@@ -17,14 +17,14 @@ export function chunkText(text: string, maxLength: number = 200): string[] {
   for (const para of paragraphs) {
     // If paragraph is short enough, keep it
     if (para.length <= maxLength) {
-      if (para.trim()) chunks.push(para.trim());
+      // Only add if it has some alphanumeric content to avoid sending just "." or "?"
+      if (para.trim() && /[a-zA-Z0-9]/.test(para)) {
+          chunks.push(para.trim());
+      }
       continue;
     }
 
     // Split by sentence endings.
-    // Match sentences ending in punctuation, or the end of the string.
-    // Added protection against common abbreviations (e.g. Mr., Dr.) to avoid bad splits if possible,
-    // though simple regex is usually sufficient for this chunking level.
     const sentences = para.match(/[^.!?]+([.!?]+["']?|$)/g) || [para];
     
     let currentChunk = '';
@@ -36,7 +36,7 @@ export function chunkText(text: string, maxLength: number = 200): string[] {
       // Check if the sentence itself is massive (larger than limit)
       if (trimmedSentence.length > maxLength) {
          // Flush current chunk if exists
-         if (currentChunk.trim()) {
+         if (currentChunk.trim() && /[a-zA-Z0-9]/.test(currentChunk)) {
              chunks.push(currentChunk.trim());
              currentChunk = '';
          }
@@ -49,13 +49,17 @@ export function chunkText(text: string, maxLength: number = 200): string[] {
              if (subPart.length > maxLength) {
                  const hardChunks = subPart.match(new RegExp(`.{1,${maxLength}}`, 'g')) || [subPart];
                  for (const hardChunk of hardChunks) {
-                     chunks.push(hardChunk.trim());
+                     if (hardChunk.trim() && /[a-zA-Z0-9]/.test(hardChunk)) {
+                        chunks.push(hardChunk.trim());
+                     }
                  }
              } else {
                  // Accumulate sub-parts
                  const potentialLength = currentChunk.length + (currentChunk ? 1 : 0) + subPart.trim().length;
                  if (potentialLength > maxLength) {
-                     if (currentChunk.trim()) chunks.push(currentChunk.trim());
+                     if (currentChunk.trim() && /[a-zA-Z0-9]/.test(currentChunk)) {
+                        chunks.push(currentChunk.trim());
+                     }
                      currentChunk = subPart.trim();
                  } else {
                      currentChunk += (currentChunk ? ' ' : '') + subPart.trim();
@@ -69,14 +73,16 @@ export function chunkText(text: string, maxLength: number = 200): string[] {
       const potentialLength = currentChunk.length + (currentChunk ? 1 : 0) + trimmedSentence.length;
       
       if (potentialLength > maxLength) {
-        if (currentChunk.trim()) chunks.push(currentChunk.trim());
+        if (currentChunk.trim() && /[a-zA-Z0-9]/.test(currentChunk)) {
+            chunks.push(currentChunk.trim());
+        }
         currentChunk = trimmedSentence;
       } else {
         currentChunk += (currentChunk ? ' ' : '') + trimmedSentence;
       }
     }
     
-    if (currentChunk.trim()) {
+    if (currentChunk.trim() && /[a-zA-Z0-9]/.test(currentChunk)) {
       chunks.push(currentChunk.trim());
     }
   }

@@ -37,9 +37,16 @@ export class GeminiService {
           },
         });
 
-        const audioData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+        const candidate = response.candidates?.[0];
+        const audioData = candidate?.content?.parts?.[0]?.inlineData?.data;
 
         if (!audioData) {
+          // Check if the model blocked the content
+          if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
+             // Do not retry on safety blocks, as the result will be the same
+             throw new Error(`Generation blocked by safety filters. Reason: ${candidate.finishReason}`);
+          }
+          // If reason is STOP (or undefined) but no data, it's a glitch. Throw error to trigger retry.
           throw new Error("No audio data returned from Gemini API");
         }
 
@@ -49,7 +56,7 @@ export class GeminiService {
         console.warn(`Gemini TTS Attempt ${attempt}/${MAX_RETRIES} failed:`, error);
         lastError = error;
         
-        // Retry on 429 (Quota), 500/503 (Server), or generic network errors
+        // Retry on 429 (Quota), 500/503 (Server), generic network errors, or empty responses
         const isRetryable = 
             error.status === 429 ||
             error.status === 500 || 
@@ -59,21 +66,18 @@ export class GeminiService {
                 error.message.includes('xhr error') ||
                 error.message.includes('upstream') ||
                 error.message.includes('quota') || 
-                error.message.includes('RESOURCE_EXHAUSTED')
-            ));
+                error.message.includes('RESOURCE_EXHAUSTED') ||
+                error.message.includes('No audio data') // Retry empty responses
+            )) && !error.message.includes('blocked by safety'); // Explicitly exclude safety blocks
 
         if (attempt < MAX_RETRIES && isRetryable) {
           // Exponential backoff
-          // For 429s (Quota), we start with a large delay (15s) to allow bucket refill.
-          // Sequence for 429: 15s, 30s, 60s, 120s...
-          // For others: 2s, 4s, 8s...
           const baseDelay = error.status === 429 ? 15000 : 2000;
           const delay = Math.pow(2, attempt - 1) * baseDelay;
           
           console.log(`Retrying in ${delay}ms...`);
           await new Promise(resolve => setTimeout(resolve, delay));
         } else {
-            // If it's not retryable (e.g. 400 Bad Request) or max retries reached
             if (!isRetryable) throw error;
         }
       }
