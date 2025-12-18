@@ -43,6 +43,16 @@ export default function App() {
   const lastStartTimeRef = useRef<number>(0);
   const queueActiveRef = useRef<boolean>(false);
 
+  // Refs for synchronous state access in the worker loop
+  const segmentsRef = useRef<PodcastSegment[]>([]);
+  const isGeneratingRef = useRef<boolean>(false);
+
+  // Sync refs with state
+  useEffect(() => {
+    segmentsRef.current = appState.segments;
+    isGeneratingRef.current = appState.isGenerating;
+  }, [appState.segments, appState.isGenerating]);
+
   const getAudioContext = () => {
     if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
       audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -128,32 +138,30 @@ export default function App() {
    * Respects 10 RPM (6.3s spacing) but starts next request before current one finishes.
    */
   useEffect(() => {
+    // Only start if not already active and we should be generating
     if (!appState.isGenerating || isRestoring || queueActiveRef.current) return;
 
     const runQueue = async () => {
         queueActiveRef.current = true;
         
-        while (appState.isGenerating) {
-            // Find the index of the next pending segment
-            // We read from the current appState indirectly via a functional update check later
-            // but for the loop we need a way to look at the latest segments.
-            let targetIndex = -1;
-            setAppState(prev => {
-                targetIndex = prev.segments.findIndex(s => s.status === 'pending');
-                return prev;
-            });
+        while (isGeneratingRef.current) {
+            // Read directly from Ref to get the absolute latest state
+            const currentSegments = segmentsRef.current;
+            const targetIndex = currentSegments.findIndex(s => s.status === 'pending');
 
             if (targetIndex === -1) {
                 // Check if any are still generating
-                let generatingCount = 0;
-                setAppState(prev => {
-                    generatingCount = prev.segments.filter(s => s.status === 'generating').length;
-                    return prev;
-                });
+                const generatingCount = currentSegments.filter(s => s.status === 'generating').length;
 
                 if (generatingCount === 0) {
-                    const allDone = audioChunksRef.current.every(c => c !== null) && audioChunksRef.current.length > 0;
-                    if (allDone) await finalizeAudio();
+                    // Double check completion
+                    const allDone = currentSegments.every(s => s.status === 'completed');
+                    if (allDone) {
+                         // Ensure we have audio for all
+                         const hasAudio = audioChunksRef.current.every((c, i) => c !== null || currentSegments[i].status !== 'completed');
+                         if (hasAudio) await finalizeAudio();
+                    }
+                    
                     setAppState(prev => ({ ...prev, isGenerating: false }));
                     break;
                 }
@@ -171,11 +179,13 @@ export default function App() {
                 await new Promise(r => setTimeout(r, minGap - timeSinceLastStart));
             }
 
+            // Re-check state after wait in case user stopped
+            if (!isGeneratingRef.current) break;
+
             lastStartTimeRef.current = Date.now();
             const segmentIndex = targetIndex;
             
             // Fire and forget the worker for THIS specific segment
-            // (Don't await it, just continue the loop to the next 6.3s gap)
             processSegment(segmentIndex);
         }
         
@@ -183,18 +193,19 @@ export default function App() {
     };
 
     const processSegment = async (index: number) => {
-        let segmentId = 0;
-        let segmentText = '';
+        // Grab data from ref to ensure we have the right segment
+        // (Though index should be stable)
+        const segment = segmentsRef.current[index];
+        if (!segment) return;
+
+        const segmentId = segment.id;
+        const segmentText = segment.text;
         
-        setAppState(prev => {
-            const seg = prev.segments[index];
-            segmentId = seg.id;
-            segmentText = seg.text;
-            return {
-                ...prev,
-                segments: prev.segments.map((s, i) => i === index ? { ...s, status: 'generating' } : s)
-            };
-        });
+        // Optimistically update status to prevent double-processing
+        setAppState(prev => ({
+            ...prev,
+            segments: prev.segments.map((s, i) => i === index ? { ...s, status: 'generating' } : s)
+        }));
 
         try {
             let base64Audio: string;
@@ -359,6 +370,8 @@ export default function App() {
   const canProceedFromStep1 = appState.mode === 'solo' ? !!appState.script.trim() : appState.duoScript.length > 0;
   const totalCompleted = appState.segments.filter(s => s.status === 'completed').length;
   const totalBatches = appState.segments.length;
+  // Calculate remaining based on batches left * 6.3s, minus elapsed time since last start? 
+  // Simplified estimate is fine.
   const estRemainingSeconds = appState.isGenerating ? (totalBatches - totalCompleted) * 6.3 : 0;
 
   return (
