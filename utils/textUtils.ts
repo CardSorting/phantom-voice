@@ -1,5 +1,5 @@
 
-export function chunkText(text: string, maxLength: number = 200): string[] {
+export function chunkText(text: string, maxLength: number = 12000): string[] {
   if (!text) return [];
   
   // Sanitize text to remove control characters but keep normal whitespace/punctuation
@@ -15,44 +15,32 @@ export function chunkText(text: string, maxLength: number = 200): string[] {
   const paragraphs = normalizedText.split(/\n\s*\n/);
 
   for (const para of paragraphs) {
-    // If paragraph is short enough, keep it
     if (para.length <= maxLength) {
       if (para.trim()) chunks.push(para.trim());
       continue;
     }
 
-    // Split by sentence endings.
-    // Match sentences ending in punctuation, or the end of the string.
-    // Added protection against common abbreviations (e.g. Mr., Dr.) to avoid bad splits if possible,
-    // though simple regex is usually sufficient for this chunking level.
     const sentences = para.match(/[^.!?]+([.!?]+["']?|$)/g) || [para];
-    
     let currentChunk = '';
     
     for (const sentence of sentences) {
       const trimmedSentence = sentence.trim();
       if (!trimmedSentence) continue;
 
-      // Check if the sentence itself is massive (larger than limit)
       if (trimmedSentence.length > maxLength) {
-         // Flush current chunk if exists
          if (currentChunk.trim()) {
              chunks.push(currentChunk.trim());
              currentChunk = '';
          }
          
-         // Split massive sentence by commas, semicolons, or colons
          const subParts = trimmedSentence.match(/[^,;:]+([,;:]+|$)/g) || [trimmedSentence];
-         
          for (const subPart of subParts) {
-             // If sub-part is still too long, hard chop
              if (subPart.length > maxLength) {
                  const hardChunks = subPart.match(new RegExp(`.{1,${maxLength}}`, 'g')) || [subPart];
                  for (const hardChunk of hardChunks) {
                      chunks.push(hardChunk.trim());
                  }
              } else {
-                 // Accumulate sub-parts
                  const potentialLength = currentChunk.length + (currentChunk ? 1 : 0) + subPart.trim().length;
                  if (potentialLength > maxLength) {
                      if (currentChunk.trim()) chunks.push(currentChunk.trim());
@@ -65,9 +53,7 @@ export function chunkText(text: string, maxLength: number = 200): string[] {
          continue;
       }
 
-      // Normal accumulation
       const potentialLength = currentChunk.length + (currentChunk ? 1 : 0) + trimmedSentence.length;
-      
       if (potentialLength > maxLength) {
         if (currentChunk.trim()) chunks.push(currentChunk.trim());
         currentChunk = trimmedSentence;
@@ -82,4 +68,32 @@ export function chunkText(text: string, maxLength: number = 200): string[] {
   }
 
   return chunks;
+}
+
+/**
+ * Groups dialogue turns into large batches for Multi-Speaker TTS processing.
+ * Using a higher limit of turns and characters to significantly reduce API roundtrips.
+ */
+import { DialogueTurn } from '../types';
+
+export function batchDialogue(turns: DialogueTurn[], maxTurns = 30, maxChars = 12000): DialogueTurn[][] {
+    const batches: DialogueTurn[][] = [];
+    let currentBatch: DialogueTurn[] = [];
+    let currentChars = 0;
+
+    for (const turn of turns) {
+        if (currentBatch.length >= maxTurns || (currentChars + turn.text.length) > maxChars) {
+            batches.push(currentBatch);
+            currentBatch = [];
+            currentChars = 0;
+        }
+        currentBatch.push(turn);
+        currentChars += turn.text.length;
+    }
+
+    if (currentBatch.length > 0) {
+        batches.push(currentBatch);
+    }
+
+    return batches;
 }

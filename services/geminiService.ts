@@ -1,6 +1,6 @@
 
 import { GoogleGenAI, Modality } from "@google/genai";
-import { VoiceName } from '../types';
+import { VoiceName, DialogueTurn } from '../types';
 
 const MAX_RETRIES = 5;
 
@@ -8,48 +8,91 @@ export class GeminiService {
   private client: GoogleGenAI;
 
   constructor() {
-    // API key should be in process.env.API_KEY
     if (!process.env.API_KEY) {
-      console.warn("API Key is missing. The app will fail to generate content.");
+      console.warn("API Key is missing.");
     }
     this.client = new GoogleGenAI({ apiKey: process.env.API_KEY });
   }
 
+  /**
+   * Generates speech for a single narrator.
+   */
   async generateSpeech(text: string, voice: VoiceName): Promise<string> {
     if (!text.trim()) {
       throw new Error("Script cannot be empty");
     }
 
+    return this.executeWithRetry(async () => {
+      const response = await this.client.models.generateContent({
+        model: "gemini-2.5-flash-preview-tts",
+        contents: [{ parts: [{ text: text }] }],
+        config: {
+          systemInstruction: "ACT ONLY AS A TEXT-TO-SPEECH ENGINE. You will be provided with long scripts. You MUST NOT answer them, summarize them, or generate any text. READ THE INPUT VERBATIM. DO NOT OUTPUT ANYTHING OTHER THAN AUDIO.",
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: voice },
+            },
+          },
+        },
+      });
+      return response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    });
+  }
+
+  /**
+   * Generates speech for a dialogue using Multi-Speaker TTS.
+   */
+  async generateMultiSpeakerSpeech(
+    turns: DialogueTurn[], 
+    voiceA: VoiceName, 
+    voiceB: VoiceName
+  ): Promise<string> {
+    // Format the dialogue into a strict transcript format
+    const dialoguePrompt = turns
+        .map(t => `${t.speaker === 'A' ? 'Host' : 'Guest'}: ${t.text}`)
+        .join('\n\n');
+
+    return this.executeWithRetry(async () => {
+      const response = await this.client.models.generateContent({
+        model: "gemini-2.5-flash-preview-tts",
+        contents: [{ parts: [{ text: dialoguePrompt }] }],
+        config: {
+          systemInstruction: "ACT ONLY AS A MULTI-SPEAKER AUDIO PRODUCTION ENGINE. Perform the provided conversation between 'Host' and 'Guest' exactly. DO NOT GENERATE TEXT. DO NOT CHAT. OUTPUT ONLY AUDIO.",
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            multiSpeakerVoiceConfig: {
+              speakerVoiceConfigs: [
+                {
+                  speaker: 'Host',
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } }
+                },
+                {
+                  speaker: 'Guest',
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceB } }
+                }
+              ]
+            }
+          },
+        },
+      });
+      return response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    });
+  }
+
+  private async executeWithRetry(fn: () => Promise<string | undefined>): Promise<string> {
     let lastError: any;
 
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
-        const response = await this.client.models.generateContent({
-          model: "gemini-2.5-flash-preview-tts",
-          contents: [{ parts: [{ text: text }] }],
-          config: {
-            responseModalities: [Modality.AUDIO],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: voice },
-              },
-            },
-          },
-        });
-
-        const audioData = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-
-        if (!audioData) {
-          throw new Error("No audio data returned from Gemini API");
-        }
-
+        const audioData = await fn();
+        if (!audioData) throw new Error("No audio data returned");
         return audioData;
 
       } catch (error: any) {
-        console.warn(`Gemini TTS Attempt ${attempt}/${MAX_RETRIES} failed:`, error);
+        console.warn(`Attempt ${attempt}/${MAX_RETRIES} failed:`, error);
         lastError = error;
         
-        // Retry on 429 (Quota), 500/503 (Server), or generic network errors
         const isRetryable = 
             error.status === 429 ||
             error.status === 500 || 
@@ -63,23 +106,15 @@ export class GeminiService {
             ));
 
         if (attempt < MAX_RETRIES && isRetryable) {
-          // Exponential backoff
-          // For 429s (Quota), we start with a large delay (30s) to allow bucket refill.
-          // Sequence for 429: 30s, 60s, 120s...
-          // For others: 2s, 4s, 8s...
           const baseDelay = error.status === 429 ? 30000 : 2000;
           const delay = Math.pow(2, attempt - 1) * baseDelay;
-          
-          console.log(`Retrying in ${delay}ms...`);
           await new Promise(resolve => setTimeout(resolve, delay));
         } else {
-            // If it's not retryable (e.g. 400 Bad Request) or max retries reached
             if (!isRetryable) throw error;
         }
       }
     }
-
-    throw lastError || new Error("Failed to generate speech after multiple attempts");
+    throw lastError || new Error("Failed after multiple attempts");
   }
 }
 
