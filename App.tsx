@@ -174,7 +174,8 @@ export default function App() {
             // Rate limit check: Space out STARTS of requests
             const now = Date.now();
             const timeSinceLastStart = now - lastStartTimeRef.current;
-            const minGap = 6300; 
+            // INCREASED TO 10 SECONDS TO PREVENT 429 ERRORS
+            const minGap = 10000; 
             if (timeSinceLastStart < minGap) {
                 await new Promise(r => setTimeout(r, minGap - timeSinceLastStart));
             }
@@ -284,15 +285,16 @@ export default function App() {
 
     let newSegments: PodcastSegment[] = [];
 
+    // Use extremely reduced chunk sizes (600) for stability
     if (isSolo) {
-        const textChunks = chunkText(appState.script, 30000);
+        const textChunks = chunkText(appState.script, 600);
         newSegments = textChunks.map((text, index) => ({
             id: index + 1,
             text,
             status: 'pending'
         }));
     } else {
-        const batches = batchDialogue(appState.duoScript, 60, 30000);
+        const batches = batchDialogue(appState.duoScript, 5, 600);
         newSegments = batches.map((batch, index) => ({
             id: index + 1,
             text: JSON.stringify(batch),
@@ -370,9 +372,7 @@ export default function App() {
   const canProceedFromStep1 = appState.mode === 'solo' ? !!appState.script.trim() : appState.duoScript.length > 0;
   const totalCompleted = appState.segments.filter(s => s.status === 'completed').length;
   const totalBatches = appState.segments.length;
-  // Calculate remaining based on batches left * 6.3s, minus elapsed time since last start? 
-  // Simplified estimate is fine.
-  const estRemainingSeconds = appState.isGenerating ? (totalBatches - totalCompleted) * 6.3 : 0;
+  const estRemainingSeconds = appState.isGenerating ? (totalBatches - totalCompleted) * 10 : 0;
 
   return (
     <div className="h-screen supports-[height:100dvh]:h-[100dvh] bg-slate-900 text-slate-100 flex flex-col font-sans selection:bg-indigo-500/30 overflow-hidden relative">
@@ -466,7 +466,7 @@ export default function App() {
                          </div>
                          <div className="text-right">
                              <p className="text-[10px] text-indigo-400 font-bold uppercase tracking-widest">Pipelined throughput</p>
-                             <p className="text-xs text-slate-500">10 Requests / Minute</p>
+                             <p className="text-xs text-slate-500">6 Requests / Minute</p>
                          </div>
                     </div>
                 )}

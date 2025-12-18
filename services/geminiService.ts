@@ -2,7 +2,7 @@
 import { GoogleGenAI, Modality } from "@google/genai";
 import { VoiceName, DialogueTurn } from '../types';
 
-const MAX_RETRIES = 5;
+const MAX_RETRIES = 3;
 
 export class GeminiService {
   private client: GoogleGenAI;
