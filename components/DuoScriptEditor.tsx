@@ -1,6 +1,6 @@
 
 import React, { useRef, useEffect, useState } from 'react';
-import { Trash2, Plus, MessageSquare, User, UserCheck, FileUp, FileJson, X, AlertCircle, Copy, Check } from 'lucide-react';
+import { Trash2, Plus, MessageSquare, User, UserCheck, MoreVertical, X } from 'lucide-react';
 import { DialogueTurn } from '../types';
 
 interface DuoScriptEditorProps {
@@ -13,10 +13,7 @@ interface DuoScriptEditorProps {
 const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onClear, disabled }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRefs = useRef<{ [key: string]: HTMLTextAreaElement | null }>({});
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [isTemplateCopied, setIsTemplateCopied] = useState(false);
 
   // Auto-resize textareas
   useEffect(() => {
@@ -66,74 +63,8 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
     onChange(turns.map(t => t.id === id ? { ...t, text } : t));
   };
 
-  const handleJsonImport = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const json = JSON.parse(e.target?.result as string);
-        
-        if (!Array.isArray(json)) {
-          throw new Error("JSON must be an array of dialogue objects.");
-        }
-
-        const validatedTurns: DialogueTurn[] = json.map((item: any, index: number) => {
-          if ((item.speaker !== 'A' && item.speaker !== 'B') || typeof item.text !== 'string') {
-            throw new Error(`Invalid turn at index ${index}. Ensure 'speaker' is 'A' or 'B' and 'text' is a string.`);
-          }
-          return {
-            id: crypto.randomUUID(),
-            speaker: item.speaker,
-            text: item.text
-          };
-        });
-
-        if (validatedTurns.length > 0) {
-          onChange(validatedTurns);
-          setImportError(null);
-        }
-      } catch (err: any) {
-        setImportError(err.message || "Failed to parse JSON file.");
-        setTimeout(() => setImportError(null), 5000);
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = '';
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const triggerFileInput = () => {
-    fileInputRef.current?.click();
-  };
-
-  const copyTemplate = async () => {
-    const template = [
-      { speaker: "A", text: "Welcome to today's deep dive into artificial intelligence." },
-      { speaker: "B", text: "Thanks! I'm excited to discuss how generative models are changing the game." },
-      { speaker: "A", text: "It really is a fascinating field. Where do you want to start?" }
-    ];
-    try {
-        await navigator.clipboard.writeText(JSON.stringify(template, null, 2));
-        setIsTemplateCopied(true);
-        setTimeout(() => setIsTemplateCopied(false), 2000);
-    } catch (err) {
-        console.error("Failed to copy template", err);
-    }
-  };
-
   return (
     <div className="flex flex-col h-full bg-slate-900 rounded-xl border border-slate-700 shadow-xl overflow-hidden relative">
-      {/* Hidden File Input */}
-      <input 
-        type="file" 
-        ref={fileInputRef} 
-        onChange={handleJsonImport} 
-        accept=".json" 
-        className="hidden" 
-      />
-
       {/* Header */}
       <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex items-center justify-between z-20 flex-none relative">
         <div className="flex items-center space-x-3">
@@ -142,43 +73,11 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
             </div>
             <div>
                 <h2 className="text-sm font-bold text-slate-100 tracking-wide">Script Dialogue</h2>
-                <p className="text-xs text-slate-500">Write or import a conversation.</p>
+                <p className="text-xs text-slate-500">Write the conversation between your two characters.</p>
             </div>
         </div>
-        <div className="flex items-center space-x-2 sm:space-x-3">
-            {importError && (
-              <div className="hidden md:flex items-center text-red-400 text-[10px] animate-pulse">
-                <AlertCircle className="w-3 h-3 mr-1" />
-                {importError}
-              </div>
-            )}
-            <button
-                onClick={copyTemplate}
-                className="flex items-center px-3 py-1.5 rounded-lg bg-slate-800 text-slate-400 border border-slate-700 hover:bg-slate-700 hover:text-white transition-all text-xs font-semibold w-28 justify-center"
-                title="Copy JSON Template"
-            >
-                {isTemplateCopied ? (
-                    <>
-                        <Check className="w-3.5 h-3.5 mr-1.5 text-green-400" />
-                        <span className="text-green-400">Copied</span>
-                    </>
-                ) : (
-                    <>
-                        <Copy className="w-3.5 h-3.5 mr-1.5" />
-                        Template
-                    </>
-                )}
-            </button>
-            <button
-                onClick={triggerFileInput}
-                disabled={disabled}
-                className="flex items-center px-3 py-1.5 rounded-lg bg-indigo-600/10 text-indigo-400 border border-indigo-500/30 hover:bg-indigo-600/20 hover:text-indigo-300 transition-all text-xs font-semibold"
-                title="Import JSON Script"
-            >
-                <FileUp className="w-3.5 h-3.5 mr-1.5" />
-                Import
-            </button>
-            <div className="text-xs font-mono px-3 py-1.5 rounded-lg bg-slate-800 text-slate-400 border border-slate-700 hidden sm:block">
+        <div className="flex items-center space-x-4">
+            <div className="text-xs font-mono px-3 py-1 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
             {turns.length} turns
             </div>
             {onClear && turns.length > 0 && !disabled && (
@@ -195,23 +94,13 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
 
       {/* Turns List */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-slate-950/50 scroll-smooth pb-8">
-        {importError && (
-          <div className="md:hidden mb-4 p-2 bg-red-500/10 border border-red-500/20 rounded-lg flex items-center text-red-400 text-[10px]">
-            <AlertCircle className="w-3 h-3 mr-2 shrink-0" />
-            {importError}
-          </div>
-        )}
-
         {turns.length === 0 && (
           <div className="h-full flex flex-col items-center justify-center text-slate-500 space-y-6">
             <div className="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center mb-2">
                 <MessageSquare className="w-8 h-8 text-slate-600" />
             </div>
-            <div className="text-center max-w-xs">
-                <p className="text-sm">Start the conversation by adding a line or importing a JSON file.</p>
-                <p className="text-[10px] text-slate-600 mt-2 font-mono">Format: [&#123;"speaker": "A", "text": "..."&#125;, ...]</p>
-            </div>
-            <div className="flex flex-wrap justify-center gap-4">
+            <p className="text-sm">Start the conversation by adding a line.</p>
+            <div className="flex space-x-4">
                 <button onClick={() => addTurn('A')} className="flex items-center px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-full transition-all shadow-lg shadow-indigo-500/20 font-medium">
                     <User className="w-4 h-4 mr-2" />
                     Host Starts

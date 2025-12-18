@@ -1,4 +1,3 @@
-
 import React from 'react';
 import { PodcastSegment } from '../types';
 import { CheckCircle, Clock, Loader2, AlertCircle, Layers } from 'lucide-react';
@@ -10,28 +9,15 @@ interface SegmentListProps {
 const SegmentList: React.FC<SegmentListProps> = ({ segments }) => {
   if (segments.length === 0) return null;
 
-  const renderSegmentText = (text: string) => {
-      try {
-          // If it's a JSON string (batched dialogue), parse it
-          const parsed = JSON.parse(text);
-          if (Array.isArray(parsed)) {
-              return `Dialogue Batch (${parsed.length} turns)`;
-          }
-          return text;
-      } catch (e) {
-          return text;
-      }
-  };
-
   return (
     <div className="bg-slate-800 rounded-xl border border-slate-700 shadow-lg overflow-hidden flex flex-col max-h-[400px]">
       <div className="p-4 border-b border-slate-700 bg-slate-900/50 flex items-center justify-between sticky top-0 z-10">
         <div className="flex items-center space-x-2">
           <Layers className="w-5 h-5 text-indigo-400" />
-          <h3 className="text-sm font-semibold text-slate-200 uppercase tracking-wide">Production Pipeline</h3>
+          <h3 className="text-sm font-semibold text-slate-200 uppercase tracking-wide">Production Queue</h3>
         </div>
-        <span className="text-xs bg-slate-700 text-slate-300 px-2 py-1 rounded-full font-mono">
-          {segments.filter(s => s.status === 'completed').length} / {segments.length} Batches
+        <span className="text-xs bg-slate-700 text-slate-300 px-2 py-1 rounded-full">
+          {segments.filter(s => s.status === 'completed').length} / {segments.length} Ready
         </span>
       </div>
       
@@ -53,7 +39,7 @@ const SegmentList: React.FC<SegmentListProps> = ({ segments }) => {
                 segment.status === 'completed' ? 'text-green-400' :
                 'text-slate-500'
               }`}>
-                Batch {segment.id}
+                Part {segment.id}
               </span>
               
               <div className="flex items-center">
@@ -64,12 +50,25 @@ const SegmentList: React.FC<SegmentListProps> = ({ segments }) => {
               </div>
             </div>
             
-            <p className="text-sm text-slate-300 line-clamp-1 leading-relaxed opacity-90 font-medium italic">
-              {renderSegmentText(segment.text)}
+            <p className="text-sm text-slate-300 line-clamp-2 leading-relaxed opacity-90">
+              {segment.text}
             </p>
           </div>
         ))}
       </div>
+      
+      <style>{`
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: rgba(30, 41, 59, 0.5);
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: rgba(71, 85, 105, 0.8);
+          border-radius: 3px;
+        }
+      `}</style>
     </div>
   );
 };
