@@ -1,6 +1,6 @@
 
 import React, { useRef, useEffect, useState } from 'react';
-import { Trash2, Plus, MessageSquare, User, UserCheck, FileUp, FileJson, X, AlertCircle, Copy, Check } from 'lucide-react';
+import { Trash2, Plus, MessageSquare, User, UserCheck, ClipboardPaste, X, AlertCircle, Copy, Check, FileJson } from 'lucide-react';
 import { DialogueTurn } from '../types';
 
 interface DuoScriptEditorProps {
@@ -13,10 +13,13 @@ interface DuoScriptEditorProps {
 const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onClear, disabled }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRefs = useRef<{ [key: string]: HTMLTextAreaElement | null }>({});
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [isTemplateCopied, setIsTemplateCopied] = useState(false);
+  
+  // Manual Paste Modal State
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [manualJson, setManualJson] = useState('');
 
   // Auto-resize textareas
   useEffect(() => {
@@ -66,46 +69,93 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
     onChange(turns.map(t => t.id === id ? { ...t, text } : t));
   };
 
-  const handleJsonImport = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
+  const validateAndImport = (text: string) => {
+      if (!text.trim()) throw new Error("Content is empty.");
+      
+      let json;
       try {
-        const json = JSON.parse(e.target?.result as string);
-        
-        if (!Array.isArray(json)) {
-          throw new Error("JSON must be an array of dialogue objects.");
-        }
-
-        const validatedTurns: DialogueTurn[] = json.map((item: any, index: number) => {
-          if ((item.speaker !== 'A' && item.speaker !== 'B') || typeof item.text !== 'string') {
-            throw new Error(`Invalid turn at index ${index}. Ensure 'speaker' is 'A' or 'B' and 'text' is a string.`);
-          }
-          return {
-            id: crypto.randomUUID(),
-            speaker: item.speaker,
-            text: item.text
-          };
-        });
-
-        if (validatedTurns.length > 0) {
-          onChange(validatedTurns);
-          setImportError(null);
-        }
-      } catch (err: any) {
-        setImportError(err.message || "Failed to parse JSON file.");
-        setTimeout(() => setImportError(null), 5000);
-      } finally {
-        if (fileInputRef.current) fileInputRef.current.value = '';
+        json = JSON.parse(text);
+      } catch (e: any) {
+        throw new Error("Invalid JSON syntax.");
       }
-    };
-    reader.readAsText(file);
+
+      if (!Array.isArray(json)) {
+        throw new Error("Format Error: Root must be an array `[...]`.");
+      }
+
+      const validTurns: DialogueTurn[] = [];
+      const validationErrors: string[] = [];
+
+      json.forEach((item, index) => {
+         const lineRef = `Item ${index + 1}`;
+         if (typeof item !== 'object' || item === null) {
+             validationErrors.push(`${lineRef} is not an object.`);
+             return;
+         }
+         
+         if (!('speaker' in item)) {
+             validationErrors.push(`${lineRef} missing 'speaker'.`);
+         } else if (item.speaker !== 'A' && item.speaker !== 'B') {
+             validationErrors.push(`${lineRef} 'speaker' must be "A" or "B".`);
+         }
+
+         if (!('text' in item)) {
+             validationErrors.push(`${lineRef} missing 'text'.`);
+         } else if (typeof item.text !== 'string') {
+             validationErrors.push(`${lineRef} 'text' must be a string.`);
+         }
+
+         validTurns.push({
+             id: crypto.randomUUID(),
+             speaker: item.speaker,
+             text: item.text
+         });
+      });
+
+      if (validationErrors.length > 0) {
+          const msg = validationErrors.slice(0, 2).join("; ");
+          const more = validationErrors.length - 2;
+          throw new Error(`Validation Failed: ${msg}${more > 0 ? ` (+${more} more)` : ''}`);
+      }
+      
+      if (validTurns.length === 0) throw new Error("JSON contained no data.");
+
+      onChange(validTurns);
   };
 
-  const triggerFileInput = () => {
-    fileInputRef.current?.click();
+  const handleClipboardImport = async () => {
+    setImportError(null);
+    try {
+      const text = await navigator.clipboard.readText();
+      validateAndImport(text);
+    } catch (err: any) {
+      console.warn("Clipboard read failed, opening manual input:", err);
+      // If validation failed specifically, show error. 
+      // If it was a read error (permissions), show modal.
+      if (err.message && err.message.startsWith('Validation Failed')) {
+           setImportError(err.message);
+           setTimeout(() => setImportError(null), 8000);
+      } else if (err.message && (err.message.includes('JSON') || err.message.includes('Format'))) {
+           setImportError(err.message);
+           setTimeout(() => setImportError(null), 8000);
+      } else {
+           // Likely permission error
+           setShowPasteModal(true);
+      }
+    }
+  };
+
+  const handleManualImportSubmit = () => {
+      setImportError(null);
+      try {
+          validateAndImport(manualJson);
+          setShowPasteModal(false);
+          setManualJson('');
+      } catch (err: any) {
+          // Show error inside modal or global? 
+          // Let's use global importError but ensure modal stays open
+          setImportError(err.message);
+      }
   };
 
   const copyTemplate = async () => {
@@ -125,14 +175,57 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
 
   return (
     <div className="flex flex-col h-full bg-slate-900 rounded-xl border border-slate-700 shadow-xl overflow-hidden relative">
-      {/* Hidden File Input */}
-      <input 
-        type="file" 
-        ref={fileInputRef} 
-        onChange={handleJsonImport} 
-        accept=".json" 
-        className="hidden" 
-      />
+      
+      {/* Modal for Manual Paste */}
+      {showPasteModal && (
+          <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+              <div className="bg-slate-800 rounded-xl border border-slate-600 shadow-2xl w-full max-w-lg flex flex-col max-h-[90%] animate-in zoom-in-95 duration-200">
+                  <div className="p-4 border-b border-slate-700 flex items-center justify-between bg-slate-800 rounded-t-xl">
+                      <div className="flex items-center space-x-2 text-slate-100 font-semibold">
+                          <FileJson className="w-5 h-5 text-indigo-400" />
+                          <span>Paste JSON Script</span>
+                      </div>
+                      <button 
+                        onClick={() => { setShowPasteModal(false); setManualJson(''); setImportError(null); }}
+                        className="text-slate-400 hover:text-white transition-colors"
+                      >
+                          <X className="w-5 h-5" />
+                      </button>
+                  </div>
+                  <div className="p-4 flex-1 flex flex-col min-h-0">
+                      <p className="text-xs text-slate-400 mb-2">
+                        Your browser blocked automatic clipboard access. Please paste your JSON script manually below.
+                      </p>
+                      <textarea
+                        value={manualJson}
+                        onChange={(e) => setManualJson(e.target.value)}
+                        className="flex-1 w-full bg-slate-900 border border-slate-700 rounded-lg p-3 text-slate-300 font-mono text-xs focus:outline-none focus:border-indigo-500 resize-none"
+                        placeholder='[{"speaker": "A", "text": "..."}, ...]'
+                      />
+                      {importError && (
+                          <div className="mt-2 text-red-400 text-xs flex items-center bg-red-900/10 p-2 rounded border border-red-500/20">
+                              <AlertCircle className="w-3 h-3 mr-1.5 shrink-0" />
+                              {importError}
+                          </div>
+                      )}
+                  </div>
+                  <div className="p-4 border-t border-slate-700 bg-slate-800 rounded-b-xl flex justify-end space-x-3">
+                      <button 
+                          onClick={() => { setShowPasteModal(false); setManualJson(''); setImportError(null); }}
+                          className="px-4 py-2 text-sm text-slate-300 hover:text-white"
+                      >
+                          Cancel
+                      </button>
+                      <button 
+                          onClick={handleManualImportSubmit}
+                          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-lg shadow-lg shadow-indigo-500/20"
+                      >
+                          Import Script
+                      </button>
+                  </div>
+              </div>
+          </div>
+      )}
 
       {/* Header */}
       <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex items-center justify-between z-20 flex-none relative">
@@ -142,13 +235,13 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
             </div>
             <div>
                 <h2 className="text-sm font-bold text-slate-100 tracking-wide">Script Dialogue</h2>
-                <p className="text-xs text-slate-500">Write or import a conversation.</p>
+                <p className="text-xs text-slate-500">Write or paste a conversation.</p>
             </div>
         </div>
         <div className="flex items-center space-x-2 sm:space-x-3">
-            {importError && (
-              <div className="hidden md:flex items-center text-red-400 text-[10px] animate-pulse">
-                <AlertCircle className="w-3 h-3 mr-1" />
+            {importError && !showPasteModal && (
+              <div className="hidden md:flex items-center text-red-400 text-[10px] animate-pulse bg-red-950/30 px-2 py-1 rounded border border-red-500/20 max-w-[200px] truncate" title={importError}>
+                <AlertCircle className="w-3 h-3 mr-1 shrink-0" />
                 {importError}
               </div>
             )}
@@ -170,13 +263,13 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
                 )}
             </button>
             <button
-                onClick={triggerFileInput}
+                onClick={handleClipboardImport}
                 disabled={disabled}
                 className="flex items-center px-3 py-1.5 rounded-lg bg-indigo-600/10 text-indigo-400 border border-indigo-500/30 hover:bg-indigo-600/20 hover:text-indigo-300 transition-all text-xs font-semibold"
-                title="Import JSON Script"
+                title="Paste JSON from Clipboard"
             >
-                <FileUp className="w-3.5 h-3.5 mr-1.5" />
-                Import
+                <ClipboardPaste className="w-3.5 h-3.5 mr-1.5" />
+                Paste JSON
             </button>
             <div className="text-xs font-mono px-3 py-1.5 rounded-lg bg-slate-800 text-slate-400 border border-slate-700 hidden sm:block">
             {turns.length} turns
@@ -195,10 +288,10 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
 
       {/* Turns List */}
       <div className="flex-1 overflow-y-auto p-4 space-y-2 bg-slate-950/50 scroll-smooth pb-8">
-        {importError && (
-          <div className="md:hidden mb-4 p-2 bg-red-500/10 border border-red-500/20 rounded-lg flex items-center text-red-400 text-[10px]">
-            <AlertCircle className="w-3 h-3 mr-2 shrink-0" />
-            {importError}
+        {importError && !showPasteModal && (
+          <div className="md:hidden mb-4 p-2 bg-red-500/10 border border-red-500/20 rounded-lg flex items-start text-red-400 text-[10px]">
+            <AlertCircle className="w-3 h-3 mr-2 shrink-0 mt-0.5" />
+            <span className="leading-tight">{importError}</span>
           </div>
         )}
 
@@ -208,7 +301,7 @@ const DuoScriptEditor: React.FC<DuoScriptEditorProps> = ({ turns, onChange, onCl
                 <MessageSquare className="w-8 h-8 text-slate-600" />
             </div>
             <div className="text-center max-w-xs">
-                <p className="text-sm">Start the conversation by adding a line or importing a JSON file.</p>
+                <p className="text-sm">Start the conversation by adding a line or pasting a JSON script.</p>
                 <p className="text-[10px] text-slate-600 mt-2 font-mono">Format: [&#123;"speaker": "A", "text": "..."&#125;, ...]</p>
             </div>
             <div className="flex flex-wrap justify-center gap-4">

@@ -146,7 +146,8 @@ export default function App() {
       
       // All done? Finalize
       if (nextSegmentIndex === -1) {
-        if (appState.segments.length > 0 && appState.segments.every(s => s.status === 'completed')) {
+        // Attempt to finalize if we have ANY completed segments, even if some failed.
+        if (appState.segments.some(s => s.status === 'completed')) {
              await finalizeAudio();
         }
         setAppState(prev => ({ ...prev, isGenerating: false }));
@@ -191,9 +192,10 @@ export default function App() {
         setAppState(prev => ({
           ...prev,
           segments: prev.segments.map((s, idx) => idx === nextSegmentIndex ? { ...s, status: 'error' } : s),
-          error: `Failed to generate Part ${segment.id}: ${err.message || 'Unknown error'}`
+          error: `Part ${segment.id} failed: ${err.message}. Continuing queue...`
         }));
-        setAppState(prev => ({ ...prev, isGenerating: false }));
+        // We continue generation by NOT setting isGenerating to false here.
+        // The effect will run again, find the next 'pending' segment, and proceed.
       } finally {
         processingRef.current = false;
       }
@@ -208,6 +210,9 @@ export default function App() {
   const finalizeAudio = async () => {
     try {
         const ctx = getAudioContext();
+        // audioChunksRef contains chunks in the order they were processed (which is sequential).
+        // However, if segments failed, their chunks are missing. 
+        // This effectively skips the failed parts in the final audio.
         if (audioChunksRef.current.length > 0) {
             const masterBuffer = mergeBuffers(audioChunksRef.current, ctx);
             
@@ -485,7 +490,7 @@ export default function App() {
                                     <Sparkles className="w-8 h-8 text-indigo-400" />
                                 </div>
                             </div>
-                            <h2 className="text-center text-xl font-bold text-white mb-2">Episode Ready!</h2>
+                            <h2 className="text-center text-xl font-bold text-white mb-2">Episode Ready{appState.error ? ' (Partial)' : '!'}</h2>
                             <p className="text-center text-slate-400 text-sm mb-6">Your podcast has been mastered and is ready for playback.</p>
                             <AudioPlayer audioUrl={appState.combinedAudioUrl} onReset={() => {}} />
                          </div>
@@ -497,7 +502,7 @@ export default function App() {
                     <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-4 flex items-start space-x-3">
                         <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
                         <div>
-                            <h3 className="text-sm font-semibold text-red-200">Production Error</h3>
+                            <h3 className="text-sm font-semibold text-red-200">Production Alert</h3>
                             <p className="text-sm text-red-300/80 mt-1">{appState.error}</p>
                         </div>
                     </div>
